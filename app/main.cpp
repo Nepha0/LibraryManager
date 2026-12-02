@@ -40,12 +40,17 @@ int main(int argc, char *argv[])
     window.show();
     if (uiSmoke) {
         QTimer::singleShot(0, &window, [&app, &window] {
+            if (!window.checkReaderDemoSession()) {
+                qCritical() << "UI smoke test failed during reader login, catalog search or logout.";
+                app.exit(4);
+                return;
+            }
             if (!window.openDemoSession()) {
                 qCritical() << "UI smoke test could not open the dashboard.";
                 app.exit(3);
                 return;
             }
-            qInfo() << "UI smoke test passed: login and dashboard.";
+            qInfo() << "UI smoke test passed: reader catalog, administrator pages and librarian permissions.";
             QTimer::singleShot(200, &app, &QCoreApplication::quit);
         });
     }

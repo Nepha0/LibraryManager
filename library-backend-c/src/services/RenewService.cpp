@@ -8,7 +8,17 @@ RenewService::RenewService(QSqlDatabase db, EligibilityFn eligibility)
     : m_db(db), m_eligibility(std::move(eligibility)) {}
 
 // ===================== 续借 =====================
+Result RenewService::checkRenewal(const OperatorContext& op, qint64 loanId)
+{
+    return processRenewal(op, loanId, false);
+}
+
 Result RenewService::renew(const OperatorContext& op, qint64 loanId)
+{
+    return processRenewal(op, loanId, true);
+}
+
+Result RenewService::processRenewal(const OperatorContext& op, qint64 loanId, bool apply)
 {
     // 1) 操作者校验
     if (!op.authenticated)
@@ -34,6 +44,7 @@ Result RenewService::renew(const OperatorContext& op, qint64 loanId)
     const int renewCount = q.value(4).toInt();
     const QVariant readerUserId = q.value(5);
     const bool active = returnedAt.isNull();
+    q.finish();
 
     // 3) 权限：staff 可续借任意记录；Reader 仅可续借本人记录
     if (op.role == Role::Reader
@@ -66,6 +77,7 @@ Result RenewService::renew(const OperatorContext& op, qint64 loanId)
         return Result::fail(ErrorCode::DbError, QStringLiteral("查询预约冲突失败: %1").arg(q.lastError().text()));
     if (q.value(0).toInt() > 0)
         reasons << QStringLiteral("该图书存在其他读者的有效预约，无法续借");
+    q.finish();
 
     // 读者账号正常（复用 B 资格判断，只消费账号类原因；借阅上限不参与续借判断）
     if (m_eligibility) {
@@ -82,23 +94,32 @@ Result RenewService::renew(const OperatorContext& op, qint64 loanId)
     if (!renewDays || *renewDays < 1)
         return Result::fail(ErrorCode::DbError,
                             perr.isEmpty() ? QStringLiteral("系统参数 renew_period_days 非法") : perr);
+    if (!dueAt.isValid())
+        return Result::fail(ErrorCode::DbError, QStringLiteral("借阅记录的应还日期无效"));
     const QDate newDue = dueAt.addDays(*renewDays);
+    if (!apply)
+        return Result::success();
 
     // 6) 事务更新
     if (!m_db.transaction())
         return Result::fail(ErrorCode::DbError,
                             QStringLiteral("无法开启续借事务: %1").arg(m_db.lastError().text()));
     q.prepare(QStringLiteral("UPDATE loans SET due_at = ?, renew_count = renew_count + 1 "
-                             "WHERE id = ? AND returned_at IS NULL"));
+                             "WHERE id = ? AND returned_at IS NULL AND renew_count = ? AND due_at = ?"));
     q.addBindValue(newDue);
     q.addBindValue(loanId);
+    q.addBindValue(renewCount);
+    q.addBindValue(dueAt);
     if (!q.exec() || q.numRowsAffected() != 1) {
         m_db.rollback();
         return failC(ErrorCodeC::LoanNotFound, QStringLiteral("借阅记录已变化（可能已归还），续借已取消"));
     }
-    if (!m_db.commit())
+    if (!m_db.commit()) {
+        const QString error = m_db.lastError().text();
+        m_db.rollback();
         return Result::fail(ErrorCode::DbError,
-                            QStringLiteral("续借事务提交失败: %1").arg(m_db.lastError().text()));
+                            QStringLiteral("续借事务提交失败: %1").arg(error));
+    }
 
     Result r = Result::success(QStringLiteral("续借成功"));
     r.data.insert(QStringLiteral("loan_id"), loanId);

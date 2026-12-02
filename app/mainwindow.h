@@ -9,6 +9,7 @@
 
 #include <QMainWindow>
 #include <QVariantMap>
+#include <functional>
 
 class QComboBox;
 class QLabel;
@@ -19,22 +20,36 @@ class QSpinBox;
 class QStackedWidget;
 class QTableWidget;
 class QWidget;
+namespace WindowWidgets {
+class ToastNotification;
+class DashboardChartWidget;
+class PageShell;
+}
 
 class MainWindow : public QMainWindow
 {
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     bool openDemoSession();
+    bool checkReaderDemoSession();
 
 private:
     QWidget *buildLoginPage();
     QWidget *buildShellPage();
+    WindowWidgets::PageShell *buildReaderPortal(const QVariantMap &overview);
+    void refreshReaderPortal();
     QWidget *buildDashboardPage();
     QWidget *buildBooksPage();
     QWidget *buildCirculationPage();
     QWidget *buildReservationsPage();
     QWidget *buildReadersPage();
     QWidget *buildStatisticsPage();
+    QWidget *buildCatalogToolsPage();
+    QWidget *buildSystemPage();
+    QWidget *buildLoanQueriesPage();
+    void showBookDetails(qint64 bookId);
+    void editCatalogBook(qint64 bookId = 0);
+    void refreshSystemPage();
 
     void handleLogin();
     void handleLogout();
@@ -43,19 +58,24 @@ private:
     void updateSelectedReader();
     void toggleSelectedReaderStatus();
     void showSelectedReaderDetail();
+    void openReaderDetails();
     void clearReaderSelection();
+    QString borrowBarcode() const;
     void borrowBook();
+    void locateReturnLoan();
+    void confirmReturnLoan(qint64 loanId);
     void returnSelectedBook();
     void renewSelectedLoan();
-    void reserveSelectedBook();
-    void cancelSelectedReservation();
+    void reserveSelectedBook(qint64 bookId);
     void exportLoans();
     void refreshAll();
     void refreshDashboard();
+    bool selectStaffPage(const QString &name);
     void refreshBooks();
     void refreshCopies();
     void refreshCirculation();
     void refreshReservations();
+    void processExpiredReservations();
     void refreshReaders();
     void refreshStatistics();
     void showStatus(const QString &message, bool success);
@@ -72,9 +92,14 @@ private:
     UserSession m_session;
 
     QStackedWidget *m_rootStack = nullptr;
+    QWidget *m_staffShell = nullptr;
+    std::function<void()> m_loadCatalogTools;
+    std::function<void()> m_loadLoanQueries;
+    std::function<void()> m_loadSystemTable;
+    WindowWidgets::PageShell *m_readerPortal = nullptr;
     QListWidget *m_navigation = nullptr;
     QStackedWidget *m_pages = nullptr;
-    QLabel *m_pageTitle = nullptr;
+    QLabel *m_statusLabel = nullptr;
     QLabel *m_userLabel = nullptr;
     QLineEdit *m_usernameEdit = nullptr;
     QLineEdit *m_passwordEdit = nullptr;
@@ -84,6 +109,8 @@ private:
     QLabel *m_availableStat = nullptr;
     QLabel *m_activeLoansStat = nullptr;
     QLabel *m_overdueStat = nullptr;
+    QLabel *m_dueTodayStat = nullptr;
+    QLabel *m_pendingReservationsStat = nullptr;
     QTableWidget *m_dashboardLoans = nullptr;
 
     QLineEdit *m_bookSearch = nullptr;
@@ -93,11 +120,18 @@ private:
     QComboBox *m_bookCategory = nullptr;
     QSpinBox *m_bookCopyCount = nullptr;
     QTableWidget *m_booksTable = nullptr;
+    QComboBox *m_catalogCategoryFilter = nullptr;
+    QComboBox *m_catalogStatusFilter = nullptr;
+    QLineEdit *m_catalogPublisherFilter = nullptr;
+    QLabel *m_catalogPageLabel = nullptr;
+    QPushButton *m_catalogPrevious = nullptr;
+    QPushButton *m_catalogNext = nullptr;
+    int m_catalogPage = 1;
 
     QLineEdit *m_borrowReaderNo = nullptr;
     QComboBox *m_borrowCopy = nullptr;
     QTableWidget *m_activeLoansTable = nullptr;
-    QTableWidget *m_reservationsTable = nullptr;
+    std::function<void()> m_loadReservations;
 
     QLineEdit *m_readerNo = nullptr;
     QLineEdit *m_readerName = nullptr;
@@ -118,6 +152,8 @@ private:
     QLabel *m_reportTitles = nullptr;
     QLabel *m_reportReaders = nullptr;
     QLabel *m_reportLoans = nullptr;
+    WindowWidgets::ToastNotification *m_toast = nullptr;
+    WindowWidgets::DashboardChartWidget *m_dashboardChart = nullptr;
     QLabel *m_reportOverdue = nullptr;
     QTableWidget *m_historyTable = nullptr;
 };

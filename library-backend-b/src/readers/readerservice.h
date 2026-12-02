@@ -16,6 +16,8 @@ struct ReaderInfo
     QString name;
     QString phone;
     int activeLoans = 0;
+    int overdueLoans = 0;
+    int activeReservations = 0;
     bool enabled = true;
 };
 
@@ -41,9 +43,9 @@ struct ReaderQuery
 struct ReaderDetail
 {
     ReaderInfo info;
+    QString username;
     int totalLoans = 0;
     int returnedLoans = 0;
-    int overdueLoans = 0;
 };
 
 class ReaderService
@@ -60,6 +62,9 @@ public:
     lib::Result setReaderStatus(const lib::OperatorContext &context,
                                 qint64 readerId,
                                 bool enabled);
+
+    lib::Result linkReaderAccount(const lib::OperatorContext &context,
+                                  qint64 readerId, const QString &username);
 
     lib::Result checkReaderEligibility(
         const lib::OperatorContext &context,

@@ -1,111 +1,141 @@
 #include "mainwindow.h"
-#include "windowwidgets.h"
+#include "servicewidgets.h"
 #include "backendintegration.h"
 #include "../common/database.h"
 #include "../library-backend-a/src/services/CopyService.h"
 #include "../library-backend-c/src/services/ReservationService.h"
-
-#include <QFrame>
-#include <QHBoxLayout>
+#include "../library-backend-c/src/services/BorrowService.h"
+#include "../library-backend-c/src/services/PersonalService.h"
+#include <QDebug>
 #include <QInputDialog>
-#include <QLabel>
-#include <QLineEdit>
-#include <QMessageBox>
-#include <QPushButton>
-#include <QTableWidget>
-#include <QVBoxLayout>
 
-using namespace WindowWidgets;
+using namespace ServiceWidgets;
 
 QWidget *MainWindow::buildReservationsPage()
 {
-    auto *page = new QWidget;
-    auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
-    auto *actions = new QHBoxLayout;
-    auto *refreshButton = new QPushButton(QStringLiteral("刷新"));
-    auto *cancelButton = new QPushButton(QStringLiteral("取消所选预约"));
-    actions->addStretch();
-    actions->addWidget(refreshButton);
-    actions->addWidget(cancelButton);
-    layout->addLayout(actions);
-    m_reservationsTable = makeTable({
-        QStringLiteral("书名"), QStringLiteral("读者编号"), QStringLiteral("读者"),
-        QStringLiteral("排队号"), QStringLiteral("状态"), QStringLiteral("取书截止时间")
+    auto *page = new ListPage(QStringLiteral("图书预约"), {{"书名", "title"}, {"读者编号", "reader_no"},
+        {"读者", "reader_name"}, {"排队号", "queue_no"}, {"状态", "status_text"},
+        {"申请时间", "requested_at"}, {"取书截止时间", "pickup_deadline"}});
+    page->setObjectName(QStringLiteral("reservationManagement"));
+    auto *status = page->choice({{"全部状态", ""}, {"排队中", "waiting"}, {"待取", "ready_to_pick"},
+        {"已完成", "finished"}, {"已取消", "cancelled"}, {"已失效", "expired"}});
+    auto *bookNumber = page->field(QStringLiteral("按图书编号查看队列"));
+    page->bind([=](int current) {
+        const auto db = Database::connection();
+        lib::CopyService copies(db);
+        lib::ReservationService service(db, &copies);
+        const QString text = bookNumber->text().trimmed();
+        QVariantMap filter{{"status", status->currentData()}};
+        if (!text.isEmpty()) {
+            bool valid;
+            const auto id = text.toLongLong(&valid);
+            if (!valid || id <= 0) return lib::Result::fail(lib::ErrorCode::InvalidCondition, QStringLiteral("请输入有效的图书编号"));
+            if (status->currentIndex() == 0)
+                return service.listReservationQueue(operatorContext(), id, current, ListPage::pageSize);
+            filter.insert("book_id", id);
+        }
+        return service.listReservations(operatorContext(), filter, current, ListPage::pageSize);
     });
-    layout->addWidget(m_reservationsTable);
-    connect(refreshButton, &QPushButton::clicked, this, &MainWindow::refreshReservations);
-    connect(cancelButton, &QPushButton::clicked, this, &MainWindow::cancelSelectedReservation);
+    auto *promote = page->button(page->actions, QStringLiteral("处理队首"));
+    auto *finish = page->button(page->actions, QStringLiteral("办理取书"), true);
+    auto *cancel = page->button(page->actions, QStringLiteral("取消所选预约"));
+    for (auto *button : {promote, finish, cancel}) button->setEnabled(false);
+    connect(page->table, &QTableWidget::itemSelectionChanged, this, [=] {
+        const auto row = page->selected();
+        const auto value = row.value("status").toString();
+        promote->setEnabled(value == QStringLiteral("waiting") || value == QStringLiteral("ready_to_pick"));
+        finish->setEnabled(value == QStringLiteral("ready_to_pick"));
+        cancel->setEnabled(value == QStringLiteral("waiting") || value == QStringLiteral("ready_to_pick"));
+    });
+    connect(promote, &QPushButton::clicked, this, [=] {
+        if (!checkPermission(Permission::ManageCirculation)) return;
+        const auto row = page->selected();
+        if (!confirm(this, QStringLiteral("处理「%1」的队首预约？").arg(row.value("title").toString()))) return;
+        const auto db = Database::connection();
+        lib::CopyService copies(db);
+        lib::ReservationService service(db, &copies);
+        const auto result = service.promoteNext(operatorContext(), row.value("book_id").toLongLong());
+        finishCirculationAction(result);
+        if (!result.ok()) page->load();
+    });
+    connect(finish, &QPushButton::clicked, this, [=] {
+        if (!checkPermission(Permission::ManageCirculation)) return;
+        const auto row = page->selected();
+        bool accepted = false;
+        const auto barcode = QInputDialog::getText(this, QStringLiteral("办理预约取书"),
+            QStringLiteral("为 %1 办理《%2》取书，请扫描或输入待取副本条码").arg(row.value("reader_name").toString(), row.value("title").toString()),
+            QLineEdit::Normal, {}, &accepted).trimmed();
+        if (!accepted || barcode.isEmpty()) return;
+        const auto db = Database::connection();
+        lib::CopyService copies(db);
+        lib::BorrowService borrow(db, &copies, BackendIntegration::readerEligibility(m_session));
+        const auto result = borrow.borrow(operatorContext(), row.value("reader_id").toLongLong(), barcode,
+            BackendIntegration::loanAudit(m_session, QStringLiteral("RESERVATION_PICKUP"), barcode),
+            row.value("reservation_id").toLongLong());
+        finishCirculationAction(result);
+    });
+    connect(cancel, &QPushButton::clicked, this, [=] {
+        if (!checkPermission(Permission::ManageCirculation)) return;
+        const auto id = page->selected().value("reservation_id").toLongLong();
+        if (id <= 0 || !confirm(this, QStringLiteral("取消所选预约？"))) return;
+        const auto db = Database::connection();
+        lib::CopyService copies(db);
+        finishCirculationAction(lib::ReservationService(db, &copies).cancelReservation(operatorContext(), id));
+    });
+    m_loadReservations = [page] { page->load(); };
     return page;
 }
 
-void MainWindow::reserveSelectedBook()
+void MainWindow::reserveSelectedBook(qint64 bookId)
 {
-    if (!checkPermission(Permission::ManageCirculation)) {
-        return;
-    }
-    const qint64 bookId = selectedId(m_booksTable);
-    if (bookId <= 0) {
-        showStatus(QStringLiteral("请先选择要预约的图书"), false);
-        return;
-    }
-    bool accepted = false;
-    const QString readerNo = QInputDialog::getText(this, QStringLiteral("预约图书"),
-        QStringLiteral("读者编号"), QLineEdit::Normal, {}, &accepted);
-    if (!accepted) {
-        return;
-    }
-    QString error;
-    const int readerId = findReaderId(readerNo, &error);
-    if (readerId == 0) {
-        QMessageBox::warning(this, QStringLiteral("无法办理预约"), error);
-        return;
+    if (bookId <= 0) { showStatus(QStringLiteral("请先选择要预约的图书"), false); return; }
+    qint64 readerId = 0;
+    if (m_session.isReader()) {
+        if (!checkPermission(Permission::ViewPersonalCenter)) return;
+        const auto overview = lib::PersonalService(Database::connection()).getOwnOverview(operatorContext());
+        if (!overview.ok()) { showStatus(overview.message, false); return; }
+        readerId = overview.data.value("profile").toMap().value("reader_id").toLongLong();
+        if (!confirm(this, QStringLiteral("提交预约并加入排队？"))) return;
+    } else {
+        if (!checkPermission(Permission::ManageCirculation)) return;
+        bool accepted = false;
+        const QString readerNo = QInputDialog::getText(this, QStringLiteral("预约图书"),
+            QStringLiteral("读者编号"), QLineEdit::Normal, {}, &accepted);
+        if (!accepted) return;
+        QString error;
+        readerId = findReaderId(readerNo, &error);
+        if (readerId <= 0) { showStatus(error, false); return; }
     }
     const auto db = Database::connection();
     lib::CopyService copies(db);
     lib::ReservationService service(db, &copies, BackendIntegration::readerEligibility(m_session));
-    finishCirculationAction(service.reserve(operatorContext(), readerId, bookId));
+    const auto result = service.reserve(operatorContext(), readerId, bookId);
+    if (m_session.isReader()) {
+        if (result.ok()) refreshReaderPortal();
+        QMessageBox feedback(result.ok() ? QMessageBox::Information : QMessageBox::Warning,
+            QStringLiteral("预约图书"), result.message, QMessageBox::Ok, this);
+        feedback.setTextFormat(Qt::PlainText);
+        feedback.exec();
+    } else {
+        finishCirculationAction(result);
+    }
 }
 
-void MainWindow::cancelSelectedReservation()
+void MainWindow::processExpiredReservations()
 {
-    if (!checkPermission(Permission::ManageCirculation)) {
-        return;
-    }
-    const qint64 reservationId = selectedId(m_reservationsTable);
-    if (reservationId <= 0) {
-        showStatus(QStringLiteral("请先选择要取消的预约"), false);
-        return;
-    }
+    const auto op = operatorContext();
+    if (!PermissionService::hasPermission(op, Permission::ManageCirculation)) return;
     const auto db = Database::connection();
     lib::CopyService copies(db);
-    lib::ReservationService service(db, &copies);
-    finishCirculationAction(service.cancelReservation(operatorContext(), reservationId));
+    const auto result = lib::ReservationService(db, &copies).processExpiredPickups(op);
+    if (!result.ok()) {
+        qWarning().noquote() << result.message;
+        return;
+    }
+    if (result.data.value("changed").toBool()) refreshAll();
 }
 
 void MainWindow::refreshReservations()
 {
-    m_reservationsTable->setRowCount(0);
-    if (!checkPermission(Permission::ManageCirculation)) {
-        return;
-    }
-    lib::ReservationService service(Database::connection(), nullptr);
-    const auto result = service.listReservations(operatorContext(), {}, 1, 1000);
-    if (!result.ok()) {
-        showStatus(result.message, false);
-        return;
-    }
-    const QStringList columns{QStringLiteral("title"), QStringLiteral("reader_no"),
-        QStringLiteral("reader_name"), QStringLiteral("queue_no"),
-        QStringLiteral("status_text"), QStringLiteral("pickup_deadline")};
-    m_reservationsTable->setRowCount(result.list.size());
-    for (int row = 0; row < result.list.size(); ++row) {
-        const auto reservation = result.list.at(row).toMap();
-        for (int column = 0; column < columns.size(); ++column) {
-            m_reservationsTable->setItem(row, column,
-                new QTableWidgetItem(reservation.value(columns.at(column)).toString()));
-        }
-        m_reservationsTable->item(row, 0)->setData(Qt::UserRole,
-            reservation.value(QStringLiteral("reservation_id")));
-    }
+    if (m_loadReservations) m_loadReservations();
 }

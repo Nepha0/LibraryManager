@@ -1,5 +1,11 @@
 #include "mainwindow.h"
 #include "windowwidgets.h"
+#include "servicewidgets.h"
+#include "../common/database.h"
+#include "../library-backend-c/src/services/BorrowService.h"
+#include "../library-backend-c/src/services/OverdueService.h"
+#include "../library-backend-c/src/services/ReservationService.h"
+#include <QTabWidget>
 
 #include <QColor>
 #include <QComboBox>
@@ -123,17 +129,20 @@ QWidget *MainWindow::buildReadersPage()
     readersLayout->setContentsMargins(
         20, 18, 20, 18);
 
-    readersLayout->addWidget(
-        makeLabel(
-            QStringLiteral("读者名册"),
-            QStringLiteral("panelTitle")));
+    auto *readerHeader = new QHBoxLayout;
+    readerHeader->addWidget(makeLabel(QStringLiteral("读者名册"), QStringLiteral("panelTitle")));
+    readerHeader->addStretch();
+    auto *records = new QPushButton(QStringLiteral("查看读者详情"));
+    readerHeader->addWidget(records);
+    readersLayout->addLayout(readerHeader);
+    connect(records, &QPushButton::clicked, this, &MainWindow::openReaderDetails);
 
     m_readersTable = makeTable({
         QStringLiteral("读者编号"),
         QStringLiteral("姓名"),
         QStringLiteral("联系电话"),
-        QStringLiteral("借阅中"),
-        QStringLiteral("状态")
+        QStringLiteral("借阅中"), QStringLiteral("逾期"),
+        QStringLiteral("有效预约"), QStringLiteral("状态")
     });
 
     readersLayout->addWidget(m_readersTable);
@@ -554,7 +563,80 @@ void MainWindow::refreshReaders()
                 QColor(QStringLiteral("#B43838")));
         }
 
-        m_readersTable->setItem(
-            row, 4, statusItem);
+        m_readersTable->setItem(row, 4, new QTableWidgetItem(reader.value("overdue_count").toString()));
+        m_readersTable->setItem(row, 5, new QTableWidgetItem(reader.value("current_reservation_count").toString()));
+        m_readersTable->setItem(row, 6, statusItem);
     }
+}
+
+void MainWindow::openReaderDetails()
+{
+    if (!checkPermission(Permission::ViewReaders)) return;
+    if (m_selectedReaderId <= 0) { showStatus(QStringLiteral("请先选择读者"), false); return; }
+    using ServiceWidgets::ListPage;
+    const auto op = operatorContext();
+    const int id = m_selectedReaderId;
+    const auto reader = m_readerService.getReader(op, id);
+    if (!reader.ok()) { showStatus(reader.message, false); return; }
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("读者详情"));
+    dialog.resize(850, 560);
+    auto *layout = addScrollableBody(new QVBoxLayout(&dialog));
+    auto *profile = makePanel();
+    auto *form = new QFormLayout(profile);
+    for (const auto &field : ServiceWidgets::Columns{{"读者姓名", "name"}, {"读者证号", "reader_no"}, {"联系方式", "phone"}}) {
+        auto *value = makeLabel(reader.data.value(field.second).toString());
+        value->setTextFormat(Qt::PlainText);
+        addFormRow(form, field.first, value);
+    }
+    addFormRow(form, QStringLiteral("档案状态"), makeLabel(reader.data.value("enabled").toBool() ? QStringLiteral("正常") : QStringLiteral("停用")));
+    auto *account = makeLabel(QString());
+    account->setTextFormat(Qt::PlainText);
+    const auto username = reader.data.value("username").toString();
+    account->setText(username.isEmpty() ? QStringLiteral("未绑定") : username);
+    addFormRow(form, QStringLiteral("登录账号"), account);
+    if (username.isEmpty() && PermissionService::hasPermission(op, Permission::ManageUsers)) {
+        auto *bind = new QPushButton(QStringLiteral("绑定读者账号"));
+        form->addRow(bind);
+        connect(bind, &QPushButton::clicked, &dialog, [this, &dialog, bind, account, id] {
+            ServiceWidgets::Form binding(&dialog, QStringLiteral("绑定读者账号"));
+            auto *input = binding.text(QStringLiteral("已启用的读者账号"));
+            binding.save = [this, id, input] {
+                return m_readerService.linkReaderAccount(operatorContext(), id, input->text());
+            };
+            if (binding.exec() != QDialog::Accepted) return;
+            account->setText(input->text().trimmed());
+            bind->hide();
+            showStatus(binding.result.message, true);
+        });
+    }
+    layout->addWidget(profile);
+    auto *tabs = new QTabWidget;
+    layout->addWidget(tabs, 1);
+    const auto db = Database::connection();
+    for (bool history : {false, true}) {
+        const auto title = history ? QStringLiteral("借阅历史") : QStringLiteral("当前借阅");
+        auto *table = new ListPage(title, {{"书名", "title"}, {"条码", "barcode"}, {"借出日期", "borrowed_at"},
+            {"应还日期", "due_at"}, {"归还日期", "returned_at"}, {"状态", "status_text"}});
+        table->bind([=](int page) {
+            return lib::BorrowService(db, nullptr, {}).listLoans(op,
+                {{"reader_id", id}, {"status", history ? QStringLiteral("returned") : QStringLiteral("active")}}, page, ListPage::pageSize);
+        });
+        tabs->addTab(table, title);
+    }
+    auto *reservations = new ListPage(QStringLiteral("预约记录"), {{"书名", "title"}, {"排队号", "queue_no"},
+        {"状态", "status_text"}, {"申请时间", "requested_at"}, {"取书截止时间", "pickup_deadline"}});
+    reservations->bind([=](int page) {
+        return lib::ReservationService(db, nullptr).listReservations(op, {{"reader_id", id}}, page, ListPage::pageSize);
+    });
+    tabs->addTab(reservations, QStringLiteral("预约记录"));
+    auto *overdue = new ListPage(QStringLiteral("逾期记录"), {{"书名", "title"}, {"应还日期", "due_at"}, {"逾期天数", "overdue_days"}});
+    overdue->bind([=](int page) {
+        return lib::OverdueService(db).listOverdue(op, {{"reader_id", id}, {"mode", "all"}}, page, ListPage::pageSize);
+    });
+    tabs->addTab(overdue, QStringLiteral("逾期记录"));
+    const auto load = [tabs](int index) { static_cast<ListPage *>(tabs->widget(index))->load(); };
+    connect(tabs, &QTabWidget::currentChanged, &dialog, load);
+    load(0);
+    dialog.exec();
 }

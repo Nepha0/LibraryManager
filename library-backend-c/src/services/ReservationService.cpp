@@ -21,8 +21,10 @@ Result ReservationService::releaseExpiredReadyToPick(const OperatorContext& op, 
     if (!q.exec())
         return Result::fail(ErrorCode::DbError, QStringLiteral("查询超时预约失败: %1").arg(q.lastError().text()));
 
-    while (q.next()) {
-        const qint64 resvId = q.value(0).toLongLong();
+    QList<qint64> expired;
+    while (q.next()) expired.append(q.value(0).toLongLong());
+    q.finish();
+    for (const qint64 resvId : expired) {
         // 该书处于 reserved 的副本（预约保留状态由预约触发产生）
         QSqlQuery c(m_db);
         c.prepare(QStringLiteral("SELECT id FROM book_copies WHERE book_id = ? AND status = 'reserved' "
@@ -189,7 +191,12 @@ Result ReservationService::cancelReservation(const OperatorContext& op, qint64 r
         c.addBindValue(bookId);
         if (!c.exec() || !c.next())
             return rollbackFail(ErrorCode::DbError, QStringLiteral("定位待释放副本失败: %1").arg(c.lastError().text()));
-        Result cs = m_copies->changeCopyStatus(op, c.value(0).toLongLong(), QStringLiteral("available"));
+        if (!m_copies)
+            return rollbackFail(ErrorCode::DbError, QStringLiteral("馆藏服务不可用"));
+        // Ownership was checked above. Releasing a hold is an internal inventory transition.
+        OperatorContext inventoryContext = op;
+        if (inventoryContext.role == Role::Reader) inventoryContext.role = Role::Librarian;
+        Result cs = m_copies->changeCopyStatus(inventoryContext, c.value(0).toLongLong(), QStringLiteral("available"));
         if (!cs.ok()) return rollbackFail(cs.code, cs.message);
     }
 
@@ -204,6 +211,38 @@ Result ReservationService::cancelReservation(const OperatorContext& op, qint64 r
         return rollbackFail(ErrorCode::DbError, QStringLiteral("取消事务提交失败: %1").arg(m_db.lastError().text()));
 
     return Result::success(QStringLiteral("预约已取消"));
+}
+
+Result ReservationService::processExpiredPickups(const OperatorContext& op)
+{
+    if (!op.authenticated)
+        return Result::fail(ErrorCode::NotAuthenticated, QStringLiteral("未登录，禁止操作"));
+    if (!op.isStaff())
+        return Result::fail(ErrorCode::NoPermission, QStringLiteral("仅管理员和馆员可处理超时预约"));
+
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("SELECT book_id, COUNT(*) FROM reservations WHERE status = 'ready_to_pick' "
+                                 "AND pickup_deadline < ? GROUP BY book_id"));
+    query.addBindValue(QDateTime::currentDateTime());
+    if (!query.exec())
+        return Result::fail(ErrorCode::DbError, QStringLiteral("查询超时预约失败：%1").arg(query.lastError().text()));
+    QList<QPair<qint64, int>> affected;
+    while (query.next()) affected.append({query.value(0).toLongLong(), query.value(1).toInt()});
+    query.finish();
+
+    Result firstFailure = Result::success();
+    for (const auto &[bookId, expiredCount] : affected) {
+        for (int i = 0; i < expiredCount; ++i) {
+            const auto result = promoteNext(op, bookId);
+            if (result.ok()) continue;
+            if (result.code != toErrorCode(ErrorCodeC::NoQueueToPromote) && firstFailure.ok())
+                firstFailure = result;
+            break;
+        }
+    }
+    if (!firstFailure.ok()) return firstFailure;
+    firstFailure.data.insert(QStringLiteral("changed"), !affected.isEmpty());
+    return firstFailure;
 }
 
 // ===================== 处理：队首转待取 =====================
@@ -223,6 +262,8 @@ Result ReservationService::promoteNext(const OperatorContext& op, qint64 bookId)
         m_db.rollback();
         return Result::fail(toErrorCode(c), msg);
     };
+    if (!m_copies)
+        return rollbackFail(ErrorCode::DbError, QStringLiteral("馆藏服务不可用"));
 
     // 0) 先惰性释放该书已超时的待取预约（超时失效 → 副本回馆）
     Result rel = releaseExpiredReadyToPick(op, bookId);
@@ -235,8 +276,11 @@ Result ReservationService::promoteNext(const OperatorContext& op, qint64 bookId)
     q.addBindValue(bookId);
     if (!q.exec())
         return rollbackFail(ErrorCode::DbError, QStringLiteral("查询排队队列失败: %1").arg(q.lastError().text()));
-    if (!q.next())
-        return rollbackFail(ErrorCodeC::NoQueueToPromote, QStringLiteral("该书无排队中的预约可处理"));
+    if (!q.next()) {
+        if (!m_db.commit())
+            return rollbackFail(ErrorCode::DbError, QStringLiteral("释放超时预约失败: %1").arg(m_db.lastError().text()));
+        return failC(ErrorCodeC::NoQueueToPromote, QStringLiteral("该书无排队中的预约可处理，已检查待取超时"));
+    }
     const qint64 resvId = q.value(0).toLongLong();
     const qint64 readerId = q.value(1).toLongLong();
 

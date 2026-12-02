@@ -37,6 +37,7 @@ public:
     // "处理"：队首 waiting→ready_to_pick，从该书 available 副本中选一本
     // 经 A: changeCopyStatus → "reserved"，写 pickup_deadline；无排队 → 3009；无可用副本 → 3002
     Result promoteNext(const OperatorContext& op, qint64 bookId);
+    Result processExpiredPickups(const OperatorContext& op);
 
     Result finishReservation(const OperatorContext& op, qint64 reservationId);
     // ready_to_pick→finished（预约者取书借阅成功时由 borrow 流程自动完成，亦可手工确认）

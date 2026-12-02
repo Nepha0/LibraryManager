@@ -6,7 +6,12 @@
 
 ## 第一次运行
 
-演示账号：`admin`，演示密码：`admin123`。
+| 角色 | 演示账号 | 演示密码 |
+| --- | --- | --- |
+| 管理员 | `admin` | `admin123` |
+| 读者（`R001`） | `reader` | `reader123` |
+
+读者登录后进入个人中心，可查看本人的资料、当前借阅、借阅历史、预约和逾期信息，也可申请续借、检索图书和查看推荐。已有演示库可以运行 `.\scripts\init-mysql.ps1 -Dsn library_data -DemoReaderOnly` 补齐读者账号。
 
 1. 在本机 MySQL 创建 `library_manager`，字符集选 `utf8mb4`。
 2. 在 Windows 的 **ODBC 数据源（64 位）**配置 MySQL DSN，数据库选择 `library_manager`。本机的 DSN 名称是 `library_data`；团队成员可换成自己的 DSN 名称。
@@ -19,7 +24,7 @@
 
 初始化脚本会创建所需表，并写入虚构样书、演示读者和默认登录账号。可以重复执行，已有同名记录不会被覆盖。DSN 可以提供 MySQL 登录信息；如果 DSN 没有提供登录信息，在启动程序和运行脚本的环境中设置 `LIBRARYMANAGER_DB_USER` 和 `LIBRARYMANAGER_DB_PASSWORD`。
 
-使用 Qt Creator 时，打开根目录的 `LibraryManager.pro`，选择 `Desktop Qt 6.12.0 MinGW 64-bit` Kit，在运行环境里添加 `LIBRARYMANAGER_DSN=library_data`。在 VS Code 中可直接用上面的命令；若按 F5，请在调试配置的环境变量中增加同一项。
+使用 Qt Creator 时，打开根目录的 `LibraryManager.pro`，选择 `Desktop Qt 6.12.0 MinGW 64-bit` Kit，在运行环境里添加 `LIBRARYMANAGER_DSN=library_data`。使用 VS Code 时请打开 `LibraryManager` 文件夹本身，然后按 F5 选择 `Qt 图书管理 Demo（调试）`；它会先自动构建带调试符号的 Debug 版本。调试配置已固定使用 Qt 6 MinGW 工具链，运行环境中包含 `LIBRARYMANAGER_DSN=library_data`。如果 Qt 安装目录不同，可在终端设置 `QT_KIT` 和 `MINGW_BIN`，或直接传给构建脚本。
 
 MSVC 套件需要对应的开发者命令行与 nmake/jom，不能混用 MinGW 编译器。
 如果 Qt 安装目录不同，通过 `-QtKit` 和 `-MingwBin` 参数传入实际路径。

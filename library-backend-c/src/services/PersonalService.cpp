@@ -7,6 +7,26 @@ namespace lib {
 PersonalService::PersonalService(QSqlDatabase db)
     : m_db(db) {}
 
+Result PersonalService::getOwnOverview(const OperatorContext& op)
+{
+    if (!op.authenticated)
+        return Result::fail(ErrorCode::NotAuthenticated, QStringLiteral("未登录"));
+    if (op.role != Role::Reader || op.userId <= 0)
+        return Result::fail(ErrorCode::NoPermission, QStringLiteral("仅供读者查看本人个人中心"));
+
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("SELECT id FROM readers WHERE user_id = ? AND active = 1"));
+    q.addBindValue(op.userId);
+    if (!q.exec())
+        return Result::fail(ErrorCode::DbError, QStringLiteral("查询读者档案失败"));
+    if (!q.next())
+        return Result::fail(ErrorCode::ForeignKeyNotFound, QStringLiteral("账号未关联可用的读者档案，请联系馆员"));
+
+    const qint64 readerId = q.value(0).toLongLong();
+    q.finish();
+    return getPersonalOverview(op, readerId);
+}
+
 // ===================== 个人中心聚合 =====================
 Result PersonalService::getPersonalOverview(const OperatorContext& op, qint64 readerId)
 {
