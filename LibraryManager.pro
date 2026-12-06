@@ -1,4 +1,4 @@
-QT += core gui widgets sql core-private gui-private
+QT += core gui widgets sql svg core-private gui-private
 CONFIG += c++17
 TEMPLATE = app
 TARGET = LibraryManager

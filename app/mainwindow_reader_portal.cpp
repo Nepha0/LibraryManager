@@ -119,7 +119,7 @@ PageShell *MainWindow::buildReaderPortal(const QVariantMap &overview)
     addFormRow(form, QStringLiteral("联系方式"), plainLabel(fieldText(profile, QStringLiteral("phone"))));
     addFormRow(form, QStringLiteral("状态"), plainLabel(fieldText(profile, QStringLiteral("status"))));
     addFormRow(form, QStringLiteral("登记日期"), plainLabel(fieldText(profile, QStringLiteral("registered_at")).left(10)));
-    page->addPage(QStringLiteral("个人资料"), QStyle::SP_FileDialogInfoView, profilePage);
+    page->addPage(QStringLiteral("个人资料"), QStringLiteral(":/icons/nav-profile.svg"), profilePage);
 
     const auto active = overview.value(QStringLiteral("active_loans")).toList();
     auto *loans = makePanel();
@@ -178,8 +178,8 @@ PageShell *MainWindow::buildReaderPortal(const QVariantMap &overview)
             .arg(result.data.value(QStringLiteral("new_due_at")).toString()), true);
     });
     loansLayout->addWidget(table, 1);
-    page->addPage(QStringLiteral("当前借阅"), QStyle::SP_BrowserReload, loans);
-    page->addPage(QStringLiteral("借阅历史"), QStyle::SP_FileDialogDetailedView,
+    page->addPage(QStringLiteral("当前借阅"), QStringLiteral(":/icons/nav-current-loans.svg"), loans);
+    page->addPage(QStringLiteral("借阅历史"), QStringLiteral(":/icons/nav-loan-history.svg"),
                   recordTab(overview.value(QStringLiteral("history")).toList(), QStringLiteral("暂无借阅历史"),
                             {QStringLiteral("书名"), QStringLiteral("册号"), QStringLiteral("借出日期"),
                              QStringLiteral("应还日期"), QStringLiteral("归还日期")},
@@ -211,11 +211,11 @@ PageShell *MainWindow::buildReaderPortal(const QVariantMap &overview)
         showStatus(result.message, result.ok());
     });
     const int reservationsIndex = page->pages->count();
-    page->addPage(QStringLiteral("预约记录"), QStyle::SP_FileDialogListView, reservations);
+    page->addPage(QStringLiteral("预约记录"), QStringLiteral(":/icons/nav-reader-reservations.svg"), reservations);
     connect(page->pages, &QStackedWidget::currentChanged, reservations, [reservations, reservationsIndex](int index) {
         if (index == reservationsIndex) reservations->load();
     });
-    page->addPage(QStringLiteral("逾期信息"), QStyle::SP_MessageBoxWarning,
+    page->addPage(QStringLiteral("逾期信息"), QStringLiteral(":/icons/nav-overdue.svg"),
                   recordTab(overview.value(QStringLiteral("overdue")).toList(), QStringLiteral("当前没有逾期借阅"),
                             {QStringLiteral("书名"), QStringLiteral("应还日期"), QStringLiteral("逾期天数")},
                             {QStringLiteral("title"), QStringLiteral("due_at"), QStringLiteral("overdue_days")}));
@@ -323,9 +323,9 @@ PageShell *MainWindow::buildReaderPortal(const QVariantMap &overview)
         recommendLayout->addWidget(emptyState(recommended.ok() ? QStringLiteral("暂无荐书")
                                                               : QStringLiteral("推荐暂时不可用")), 1);
     }
-    page->addPage(QStringLiteral("图书推荐"), QStyle::SP_DirOpenIcon, recommendations);
+    page->addPage(QStringLiteral("图书推荐"), QStringLiteral(":/icons/nav-recommend.svg"), recommendations);
     const int catalogIndex = page->pages->count();
-    page->addPage(QStringLiteral("图书检索"), QStyle::SP_FileDialogContentsView, catalog);
+    page->addPage(QStringLiteral("图书检索"), QStringLiteral(":/icons/nav-search.svg"), catalog);
     connect(goToSearch, &QPushButton::clicked, page, [page, catalogIndex, keyword] {
         page->navigation->setCurrentRow(catalogIndex);
         keyword->setFocus();
