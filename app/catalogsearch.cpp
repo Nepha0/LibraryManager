@@ -3,10 +3,13 @@
 #include "../common/database.h"
 #include "../library-backend-a/src/services/AdvancedSearchService.h"
 #include "../library-backend-a/src/services/CategoryService.h"
+#include <QApplication>
+#include <QClipboard>
 #include <QListWidget>
 #include <QGridLayout>
 #include <QIntValidator>
 #include <QRegularExpression>
+#include <QShortcut>
 #include <QSignalBlocker>
 
 using namespace ServiceWidgets;
@@ -46,6 +49,12 @@ void openAdvancedCatalog(QWidget *parent, const lib::OperatorContext &op,
     categories->setMaximumHeight(68);
     categories->setFlow(QListView::LeftToRight);
     categories->setWrapping(true);
+    auto *copyCategory = new QShortcut(QKeySequence::Copy, categories);
+    copyCategory->setContext(Qt::WidgetShortcut);
+    QObject::connect(copyCategory, &QShortcut::activated, categories, [categories] {
+        if (const auto *item = categories->currentItem())
+            QApplication::clipboard()->setText(item->text());
+    });
     lib::CategoryService categoryService(Database::connection());
     const auto categoryResult = categoryService.listCategories(op, {}, 1, 1000);
     for (const auto &value : categoryResult.list) {

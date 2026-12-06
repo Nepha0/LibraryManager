@@ -217,22 +217,22 @@ QWidget *MainWindow::buildShellPage()
 
     const struct {
         QString title;
-        QStyle::StandardPixmap icon;
+        QString icon;
         QWidget *(MainWindow::*build)();
     } pages[] = {
-        {QStringLiteral("工作台"), QStyle::SP_DesktopIcon, &MainWindow::buildDashboardPage},
-        {QStringLiteral("图书与库存"), QStyle::SP_DirOpenIcon, &MainWindow::buildBooksPage},
-        {QStringLiteral("馆藏维护"), QStyle::SP_FileDialogContentsView, &MainWindow::buildCatalogToolsPage},
-        {QStringLiteral("借阅与逾期记录"), QStyle::SP_FileDialogDetailedView, &MainWindow::buildLoanQueriesPage},
-        {QStringLiteral("借还管理"), QStyle::SP_BrowserReload, &MainWindow::buildCirculationPage},
-        {QStringLiteral("读者管理"), QStyle::SP_FileDialogDetailedView, &MainWindow::buildReadersPage},
-        {QStringLiteral("统计报表"), QStyle::SP_FileDialogInfoView, &MainWindow::buildStatisticsPage},
-        {QStringLiteral("预约管理"), QStyle::SP_FileDialogListView, &MainWindow::buildReservationsPage},
+        {QStringLiteral("工作台"), QStringLiteral(":/icons/nav-dashboard.svg"), &MainWindow::buildDashboardPage},
+        {QStringLiteral("图书与库存"), QStringLiteral(":/icons/nav-books.svg"), &MainWindow::buildBooksPage},
+        {QStringLiteral("馆藏维护"), QStringLiteral(":/icons/nav-catalog-tools.svg"), &MainWindow::buildCatalogToolsPage},
+        {QStringLiteral("借阅与逾期记录"), QStringLiteral(":/icons/nav-loan-queries.svg"), &MainWindow::buildLoanQueriesPage},
+        {QStringLiteral("借还管理"), QStringLiteral(":/icons/nav-circulation.svg"), &MainWindow::buildCirculationPage},
+        {QStringLiteral("读者管理"), QStringLiteral(":/icons/nav-readers.svg"), &MainWindow::buildReadersPage},
+        {QStringLiteral("统计报表"), QStringLiteral(":/icons/nav-reports.svg"), &MainWindow::buildStatisticsPage},
+        {QStringLiteral("预约管理"), QStringLiteral(":/icons/nav-reservations.svg"), &MainWindow::buildReservationsPage},
     };
     for (const auto &page : pages)
         shell->addPage(page.title, page.icon, (this->*page.build)());
     if (m_session.isAdmin())
-        shell->addPage(QStringLiteral("系统管理"), QStyle::SP_ComputerIcon, buildSystemPage());
+        shell->addPage(QStringLiteral("系统管理"), QStringLiteral(":/icons/nav-system.svg"), buildSystemPage());
 
     connect(m_navigation, &QListWidget::currentRowChanged, this, [this](int index) {
         if (!m_pages || index < 0 || index >= m_pages->count()) {

@@ -3,6 +3,8 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QEasingCurve>
+#include <QFile>
 #include <QFontMetrics>
 #include <QFormLayout>
 #include <QFrame>
@@ -14,10 +16,13 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QStackedWidget>
+#include <QSvgRenderer>
 #include <QTableWidget>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QVBoxLayout>
 
 namespace WindowWidgets {
@@ -175,9 +180,94 @@ private:
         QStringList rows;
         for (const auto &index : selectionModel()->selectedRows())
             rows.append(rowText(index.row()));
+        if (rows.isEmpty() && currentIndex().isValid())
+            rows.append(rowText(currentIndex().row()));
         if (!rows.isEmpty())
             QApplication::clipboard()->setText(rows.join(QLatin1Char('\n')));
     }
+};
+
+class AnimatedNavList : public QListWidget
+{
+public:
+    AnimatedNavList()
+    {
+        m_anim = new QVariantAnimation(this);
+        m_anim->setDuration(220);
+        m_anim->setEasingCurve(QEasingCurve::OutCubic);
+        connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+            m_indicatorRect = value.toRectF();
+            viewport()->update();
+        });
+        connect(this, &QListWidget::currentItemChanged, this,
+                [this](QListWidgetItem *current, QListWidgetItem *previous) {
+            if (!current) {
+                m_anim->stop();
+                m_indicatorRect = QRectF();
+                viewport()->update();
+                return;
+            }
+            const QRectF target = QRectF(visualItemRect(current));
+            if (!m_indicatorRect.isValid() || !previous || !isVisible()) {
+                m_anim->stop();
+                m_indicatorRect = target;
+                viewport()->update();
+                return;
+            }
+            m_anim->stop();
+            m_anim->setStartValue(m_indicatorRect);
+            m_anim->setEndValue(target);
+            m_anim->start();
+        });
+        connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
+            syncIndicatorRect();
+        });
+    }
+
+protected:
+    void showEvent(QShowEvent *event) override
+    {
+        QListWidget::showEvent(event);
+        syncIndicatorRect();
+    }
+
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QListWidget::resizeEvent(event);
+        syncIndicatorRect();
+    }
+
+    void paintEvent(QPaintEvent *event) override
+    {
+        if (m_indicatorRect.isValid()) {
+            QPainter painter(viewport());
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(QStringLiteral("#0066CC")));
+            painter.drawRoundedRect(m_indicatorRect, 8, 8);
+        }
+        QListWidget::paintEvent(event);
+    }
+
+private:
+    void syncIndicatorRect()
+    {
+        auto *item = currentItem();
+        if (!item) {
+            m_indicatorRect = QRectF();
+            return;
+        }
+        const QRectF target = QRectF(visualItemRect(item));
+        if (m_anim->state() == QAbstractAnimation::Running) {
+            m_anim->setEndValue(target);
+        } else {
+            m_indicatorRect = target;
+            viewport()->update();
+        }
+    }
+
+    QVariantAnimation *m_anim = nullptr;
+    QRectF m_indicatorRect;
 };
 } // namespace
 
@@ -272,9 +362,10 @@ PageShell::PageShell(const QString &subtitle)
     sideLayout->addWidget(makeLabel(QStringLiteral("LibraryManager"), QStringLiteral("brand")));
     sideLayout->addWidget(makeLabel(subtitle, QStringLiteral("brandSub")));
     sideLayout->addSpacing(24);
-    navigation = new QListWidget;
+    navigation = new AnimatedNavList;
     navigation->setObjectName(QStringLiteral("navigation"));
     navigation->setFrameShape(QFrame::NoFrame);
+    navigation->setIconSize(QSize(20, 20));
     sideLayout->addWidget(navigation, 1);
     shellLayout->addWidget(sidebar);
 
@@ -313,9 +404,41 @@ PageShell::PageShell(const QString &subtitle)
     });
 }
 
+namespace {
+QIcon renderTintedSvgIcon(const QString &resourcePath)
+{
+    QFile file(resourcePath);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    const QByteArray svgTemplate = file.readAll();
+    auto renderForColor = [&svgTemplate](const QByteArray &color) {
+        QByteArray colored = svgTemplate;
+        colored.replace("currentColor", color);
+        QSvgRenderer renderer(colored);
+        QPixmap pixmap(40, 40);
+        pixmap.fill(Qt::transparent);
+        pixmap.setDevicePixelRatio(2.0);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        renderer.render(&painter, QRectF(0, 0, 20, 20));
+        return pixmap;
+    };
+    QIcon icon;
+    icon.addPixmap(renderForColor("#333333"), QIcon::Normal);
+    icon.addPixmap(renderForColor("#FFFFFF"), QIcon::Selected);
+    return icon;
+}
+} // namespace
+
 void PageShell::addPage(const QString &title, QStyle::StandardPixmap icon, QWidget *content)
 {
     auto *item = new QListWidgetItem(style()->standardIcon(icon), title, navigation);
+    item->setSizeHint(QSize(0, 46));
+    pages->addWidget(makeScrollablePage(content));
+}
+
+void PageShell::addPage(const QString &title, const QString &iconPath, QWidget *content)
+{
+    auto *item = new QListWidgetItem(renderTintedSvgIcon(iconPath), title, navigation);
     item->setSizeHint(QSize(0, 46));
     pages->addWidget(makeScrollablePage(content));
 }

@@ -63,6 +63,7 @@ class PageShell : public QWidget
 public:
     explicit PageShell(const QString &subtitle);
     void addPage(const QString &title, QStyle::StandardPixmap icon, QWidget *content);
+    void addPage(const QString &title, const QString &iconPath, QWidget *content);
 
     QListWidget *navigation;
     QStackedWidget *pages;

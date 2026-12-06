@@ -31,20 +31,13 @@ void MainWindow::showBookDetails(qint64 bookId)
     }
     QDialog dialog(QApplication::activeModalWidget() ? QApplication::activeModalWidget() : this);
     dialog.setWindowTitle(book.data.value("title").toString());
-    dialog.resize(810, 540);
+    dialog.resize(810, 680);
     auto *dialogLayout = new QVBoxLayout(&dialog);
     auto *layout = addScrollableBody(dialogLayout);
     auto *profile = makePanel();
     auto *profileLayout = new QVBoxLayout(profile);
     profileLayout->setContentsMargins(20, 18, 20, 18);
-    auto *profileHeader = new QHBoxLayout;
-    profileHeader->addWidget(makeLabel(QStringLiteral("书本信息"), QStringLiteral("panelTitle")));
-    profileHeader->addStretch();
-    auto *toggleCopies = new QPushButton(QStringLiteral("展开馆藏副本"));
-    toggleCopies->setObjectName(QStringLiteral("toggleBookCopies"));
-    toggleCopies->setCheckable(true);
-    profileHeader->addWidget(toggleCopies);
-    profileLayout->addLayout(profileHeader);
+    profileLayout->addWidget(makeLabel(QStringLiteral("书本信息"), QStringLiteral("panelTitle")));
     auto *form = new QFormLayout;
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     profileLayout->addLayout(form);
@@ -69,16 +62,8 @@ void MainWindow::showBookDetails(qint64 bookId)
         return lib::CopyService(db).listCopiesByBook(context, bookId, page, ListPage::pageSize);
     });
     copies->setObjectName(QStringLiteral("bookCopies"));
-    copies->hide();
+    copies->load(1);
     layout->addWidget(copies);
-    connect(toggleCopies, &QPushButton::toggled, &dialog, [toggleCopies, copies, loaded = false](bool expanded) mutable {
-        if (expanded && !loaded) {
-            copies->load(1);
-            loaded = true;
-        }
-        toggleCopies->setText(expanded ? QStringLiteral("收起馆藏副本") : QStringLiteral("展开馆藏副本"));
-        copies->setVisible(expanded);
-    });
     layout->addStretch();
     if (m_session.isReader() && book.data.value("copy_available").toInt() == 0) {
         auto *reserve = makePrimaryButton(QStringLiteral("预约这本书"));

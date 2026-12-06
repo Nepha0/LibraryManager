@@ -185,9 +185,10 @@ QListWidget#navigation::item:hover {
     color: #1D1D1F;
 }
 
-QListWidget#navigation::item:selected {
+QListWidget#navigation::item:selected,
+QListWidget#navigation::item:selected:hover {
     color: #FFFFFF;
-    background: #0066CC;
+    background: transparent;
 }
 
 QPushButton:disabled, QPushButton[role="primary"]:disabled {

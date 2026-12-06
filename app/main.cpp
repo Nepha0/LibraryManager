@@ -4,13 +4,36 @@
 
 #include <QApplication>
 #include <QDebug>
+#include <QEvent>
 #include <QFile>
+#include <QLabel>
 #include <QMessageBox>
 #include <QTimer>
+
+namespace {
+class SelectableTextFilter : public QObject
+{
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::Polish) {
+            if (auto *label = qobject_cast<QLabel *>(watched)) {
+                label->setTextInteractionFlags(label->textInteractionFlags()
+                    | Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
+} // namespace
 
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+    app.installEventFilter(new SelectableTextFilter(&app));
     app.setOrganizationName(QStringLiteral("LibraryTeam"));
     app.setApplicationName(QStringLiteral("LibraryManager"));
 
