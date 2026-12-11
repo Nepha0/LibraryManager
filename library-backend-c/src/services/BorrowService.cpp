@@ -246,8 +246,8 @@ Result BorrowService::listLoans(const OperatorContext& op, const QVariantMap& fi
 {
     if (!op.authenticated)
         return Result::fail(ErrorCode::NotAuthenticated, QStringLiteral("未登录"));
-    if (!op.isStaff())
-        return Result::fail(ErrorCode::NoPermission, QStringLiteral("仅馆务人员可查询借阅记录"));
+    // 合并 PR #12 后语义冲突：主版新增"仅馆务人员"守卫，会截断下方 Reader 限定本人范围的逻辑。
+    // 按 PR #12 修复②口径，Reader 允许查询，但范围强制限定为本人。
     if (!pageParamsValid(page, pageSize))
         return Result::fail(ErrorCode::InvalidPage,
                             QStringLiteral("分页参数非法：page=%1, pageSize=%2").arg(page).arg(pageSize));
