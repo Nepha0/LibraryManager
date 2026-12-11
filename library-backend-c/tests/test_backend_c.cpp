@@ -132,6 +132,23 @@ void runDbTests()
     expect(scalar(db, QStringLiteral("SELECT status FROM book_copies WHERE copy_code='C001'")).toString()
                == QStringLiteral("borrowed"), "副本 C001 → borrowed");
 
+    // 1.1) 推荐已实现：为未看过该书的 R002 推荐，成功返回且结构完整
+    lib::RecommendService recommend(db);
+    lib::Result rec = recommend.recommend(staff, r2);
+    expect(rec.ok(), qPrintable(QStringLiteral("recommend 成功返回: %1").arg(rec.message)));
+    expect(rec.ok() && rec.total == rec.list.size(), "recommend total = list size");
+    bool recShape = rec.ok() && !rec.list.isEmpty();
+    for (const QVariant &value : rec.list) {
+        const QVariantMap item = value.toMap();
+        if (item.value(QStringLiteral("book_id")).toLongLong() <= 0
+            || item.value(QStringLiteral("title")).toString().isEmpty()
+            || !item.contains(QStringLiteral("available_count"))
+            || !item.contains(QStringLiteral("borrowable"))) {
+            recShape = false;
+        }
+    }
+    expect(recShape, "recommend 返回结构与字段完整");
+
     // 2) 并发/重复借同一副本被拒（双保险，乐观锁在联调层验证）
     expect(codeOf(borrow.borrow(staff, r2, QStringLiteral("C001"))) == 3002, "重复借同一副本 → 3002");
 
@@ -292,8 +309,7 @@ int main(int argc, char** argv)
     expect(codeOf(borrowNo.borrow(staff, 1, QStringLiteral("BC001"))) == 3001, "资格不通过 → 3001");
     lib::ReturnService ret(invalidDb, &copies);
     expect(codeOf(ret.returnBook(staff, {})) == 1003, "缺 loan_id/条码 → 1003");
-    lib::RecommendService rec(invalidDb);
-    expect(codeOf(rec.recommend(staff, 1)) == 3999, "recommend 骨架占位 → 3999");
+    // recommend 已实现：无库无法成功返回，成功与结构验证见 runDbTests()
 
     // ---------- B 组：SQLite 全链路 ----------
     runDbTests();
