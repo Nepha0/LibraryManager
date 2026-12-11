@@ -64,30 +64,32 @@ Result OverdueService::listOverdue(const OperatorContext& op, const QVariantMap&
         return Result::fail(ErrorCode::DbError, QStringLiteral("统计逾期记录失败: %1").arg(q.lastError().text()));
     const int total = q.value(0).toInt();
 
-    q.prepare(sql + QStringLiteral(" ORDER BY l.due_at ASC, l.id ASC LIMIT ? OFFSET ?"));
-    for (const QVariant& b : binds) q.addBindValue(b);
-    q.addBindValue(pageSize);
-    q.addBindValue((page - 1) * pageSize);
-    if (!q.exec())
-        return Result::fail(ErrorCode::DbError, QStringLiteral("查询逾期记录失败: %1").arg(q.lastError().text()));
+    q.finish();
+    QSqlQuery pageQuery(m_db);
+    pageQuery.prepare(sql + QStringLiteral(" ORDER BY l.due_at ASC, l.id ASC LIMIT ? OFFSET ?"));
+    for (const QVariant& b : binds) pageQuery.addBindValue(b);
+    pageQuery.addBindValue(pageSize);
+    pageQuery.addBindValue((page - 1) * pageSize);
+    if (!pageQuery.exec())
+        return Result::fail(ErrorCode::DbError, QStringLiteral("查询逾期记录失败: %1").arg(pageQuery.lastError().text()));
 
     Result r = Result::success();
-    while (q.next()) {
-        const QDate dueAt = readDateValue(q.value(7));
-        const QDate returnedAt = readDateValue(q.value(8));
+    while (pageQuery.next()) {
+        const QDate dueAt = readDateValue(pageQuery.value(7));
+        const QDate returnedAt = readDateValue(pageQuery.value(8));
         const bool active = returnedAt.isNull();
         // 逾期天数：在借=今天-应还日；历史=归还日-应还日（无费用字段）
         const QDate end = active ? today : returnedAt;
         const int overdueDays = (dueAt.isValid() && end.isValid() && end > dueAt) ? dueAt.daysTo(end) : 0;
 
         QVariantMap row;
-        row.insert(QStringLiteral("loan_id"), q.value(0).toLongLong());
-        row.insert(QStringLiteral("reader_id"), q.value(1).toLongLong());
-        row.insert(QStringLiteral("reader_no"), q.value(2).toString());
-        row.insert(QStringLiteral("reader_name"), q.value(3).toString());
-        row.insert(QStringLiteral("book_id"), q.value(4).toLongLong());
-        row.insert(QStringLiteral("title"), q.value(5).toString());
-        row.insert(QStringLiteral("barcode"), q.value(6).toString());
+        row.insert(QStringLiteral("loan_id"), pageQuery.value(0).toLongLong());
+        row.insert(QStringLiteral("reader_id"), pageQuery.value(1).toLongLong());
+        row.insert(QStringLiteral("reader_no"), pageQuery.value(2).toString());
+        row.insert(QStringLiteral("reader_name"), pageQuery.value(3).toString());
+        row.insert(QStringLiteral("book_id"), pageQuery.value(4).toLongLong());
+        row.insert(QStringLiteral("title"), pageQuery.value(5).toString());
+        row.insert(QStringLiteral("barcode"), pageQuery.value(6).toString());
         row.insert(QStringLiteral("due_at"), dueAt.toString(QStringLiteral("yyyy-MM-dd")));
         row.insert(QStringLiteral("overdue_days"), overdueDays);
         row.insert(QStringLiteral("status_text"), active ? QStringLiteral("在借-逾期") : QStringLiteral("已归还"));

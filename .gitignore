@@ -39,6 +39,7 @@ qrc_*.cpp
 config/local.*
 # Editors / operating system
 .vscode/
+.qtcreator/
 .idea/
 .vs/
 .DS_Store

@@ -26,13 +26,13 @@ public:
     BorrowService(QSqlDatabase db, CopyService* copies, EligibilityFn eligibility);
 
     Result borrow(const OperatorContext& op, qint64 readerId, const QString& copyBarcode,
-                  const LoanAuditFn& audit = {});
+                  const LoanAuditFn& audit = {}, qint64 expectedReservationId = 0);
     // → data: { loan_id, reader_id, copy_id, book_id, borrowed_at, due_at }（日期 yyyy-MM-dd）
 
     Result getLoan(const OperatorContext& op, qint64 loanId);
     // → data: 单条借阅记录（行结构见 §3）
 
-    // filter 均可省略：reader_id / book_id / barcode(模糊) / reader_no(模糊) / from / to("yyyy-MM-dd")
+    // filter 均可省略：reader_id / book_id / barcode(模糊) / title(模糊) / reader_no(模糊) / from / to("yyyy-MM-dd")
     //                / status: "active"(在借) | "returned"(已还) | "overdue"(在借且应还日期<今天)
     Result listLoans(const OperatorContext& op, const QVariantMap& filter,
                      int page = 1, int pageSize = 10);

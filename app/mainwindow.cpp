@@ -1,16 +1,28 @@
 #include "mainwindow.h"
 #include "windowwidgets.h"
+#include "../library-backend-b/src/auth/userservice.h"
+#include "../common/database.h"
+#include "../library-backend-c/src/services/PersonalService.h"
 #include "../library-backend-b/src/auth/permissionservice.h"
 
+#include <QDateTime>
+#include <QDebug>
+#include <QEasingCurve>
 #include <QFrame>
+#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPropertyAnimation>
+#include <QScrollArea>
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyle>
+#include <QTableWidget>
+#include <QTabWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 using namespace WindowWidgets;
@@ -19,13 +31,30 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 {
     setWindowTitle(QStringLiteral("LibraryManager · 馆务工作台"));
     resize(1280, 800);
-    setMinimumSize(1080, 680);
+    setMinimumSize(800, 450);
 
     m_rootStack = new QStackedWidget(this);
     m_rootStack->addWidget(buildLoginPage());
     m_rootStack->setCurrentIndex(0);
     setCentralWidget(m_rootStack);
-    statusBar()->showMessage(QStringLiteral("系统就绪"));
+    m_toast = new ToastNotification(this);
+    m_statusLabel = makeLabel(QStringLiteral("系统就绪"), QStringLiteral("statusText"));
+    m_statusLabel->setTextFormat(Qt::PlainText);
+    m_statusLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_statusLabel->setIndent(8);
+    statusBar()->addWidget(m_statusLabel, 1);
+    auto *reservationTimer = new QTimer(this);
+    connect(reservationTimer, &QTimer::timeout, this, &MainWindow::processExpiredReservations);
+    reservationTimer->start(60000);
+}
+
+bool MainWindow::selectStaffPage(const QString &name)
+{
+    if (!m_staffShell || !m_navigation) return false;
+    const auto matches = m_navigation->findItems(name, Qt::MatchExactly);
+    if (matches.size() != 1) return false;
+    m_navigation->setCurrentItem(matches.front());
+    return true;
 }
 
 bool MainWindow::openDemoSession()
@@ -33,7 +62,67 @@ bool MainWindow::openDemoSession()
     m_usernameEdit->setText(QStringLiteral("admin"));
     m_passwordEdit->setText(QStringLiteral("admin123"));
     handleLogin();
-    return m_rootStack->currentIndex() == 1;
+    if (!m_staffShell || m_rootStack->currentWidget() != m_staffShell) return false;
+    const auto checkTabs = [this](const QString &page, const QString &name,
+                                               const QList<int> &minimumRows) {
+        if (!selectStaffPage(page)) return false;
+        auto *tabs = m_pages->currentWidget()->findChild<QTabWidget *>(name);
+        if (!tabs) return false;
+        for (int index = 0; index < minimumRows.size(); ++index) {
+            tabs->setCurrentIndex(index);
+            auto *table = tabs->currentWidget()->findChild<QTableWidget *>();
+            if (!table || table->rowCount() < minimumRows.at(index)) {
+                qCritical() << "UI smoke test failed on" << page << tabs->tabText(index);
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!checkTabs(QStringLiteral("馆藏维护"), QStringLiteral("catalogMaintenanceTabs"), {1, 1})
+        || !checkTabs(QStringLiteral("借阅与逾期记录"), QStringLiteral("loanQueryTabs"), {0, 0})
+        || !checkTabs(QStringLiteral("系统管理"), QStringLiteral("systemManagementTabs"), {2, 5, 0})
+        || !selectStaffPage(QStringLiteral("预约管理"))
+        || !m_pages->currentWidget()->findChild<QWidget *>(QStringLiteral("reservationManagement"))) {
+        return false;
+    }
+    const auto username = QStringLiteral("ui_staff_%1").arg(QDateTime::currentMSecsSinceEpoch());
+    const auto password = QStringLiteral("smokeStaff123");
+    const auto created = UserService().addUser(operatorContext(), {{"username", username}, {"password", password},
+        {"display_name", QStringLiteral("界面测试馆员")}, {"role", QStringLiteral("librarian")}});
+    if (!created.ok()) {
+        qCritical().noquote() << created.message;
+        return false;
+    }
+    handleLogout();
+    m_usernameEdit->setText(username);
+    m_passwordEdit->setText(password);
+    handleLogin();
+    return m_staffShell && m_session.isAuthenticated() && !m_session.isAdmin()
+        && m_navigation->findItems(QStringLiteral("系统管理"), Qt::MatchExactly).isEmpty()
+        && selectStaffPage(QStringLiteral("馆藏维护"));
+}
+
+bool MainWindow::checkReaderDemoSession()
+{
+    m_usernameEdit->setText(QStringLiteral("reader"));
+    m_passwordEdit->setText(QStringLiteral("reader123"));
+    handleLogin();
+    if (!m_session.isReader() || !m_readerPortal
+        || m_rootStack->currentWidget() != m_readerPortal) {
+        return false;
+    }
+    const auto keyword = m_readerPortal->findChild<QLineEdit *>(QStringLiteral("readerSearchKeyword"));
+    const auto results = m_readerPortal->findChild<QTableWidget *>(QStringLiteral("readerSearchResults"));
+    if (m_readerPortal->pages->count() != 7 || !keyword || !results) {
+        return false;
+    }
+    m_readerPortal->navigation->setCurrentRow(m_readerPortal->pages->count() - 1);
+    keyword->setText(QStringLiteral("DEMO-CATALOG-001"));
+    keyword->returnPressed();
+    const bool foundSample = results->rowCount() == 1
+        && results->item(0, 0)->text() == QStringLiteral("雾港来信");
+    handleLogout();
+    return foundSample && !m_session.isAuthenticated() && m_rootStack->currentIndex() == 0;
 }
 
 QWidget *MainWindow::buildLoginPage()
@@ -82,9 +171,9 @@ QWidget *MainWindow::buildLoginPage()
     auto *formLayout = new QVBoxLayout(formPanel);
     formLayout->setContentsMargins(36, 34, 36, 34);
     formLayout->setSpacing(12);
-    formLayout->addWidget(makeLabel(QStringLiteral("管理员登录"),
+    formLayout->addWidget(makeLabel(QStringLiteral("账号登录"),
                                     QStringLiteral("panelTitle")));
-    formLayout->addWidget(makeLabel(QStringLiteral("使用馆员账号进入工作台"),
+    formLayout->addWidget(makeLabel(QStringLiteral("馆员和读者均可登录"),
                                     QStringLiteral("mutedText")));
     formLayout->addSpacing(10);
     formLayout->addWidget(makeLabel(QStringLiteral("账号"),
@@ -101,11 +190,11 @@ QWidget *MainWindow::buildLoginPage()
     m_loginError = makeLabel(QString(), QStringLiteral("errorText"));
     m_loginError->setWordWrap(true);
     formLayout->addWidget(m_loginError);
-    auto *loginButton = makePrimaryButton(QStringLiteral("进入工作台"));
+    auto *loginButton = makePrimaryButton(QStringLiteral("登录"));
     loginButton->setMinimumHeight(44);
     formLayout->addWidget(loginButton);
     formLayout->addWidget(makeLabel(
-        QStringLiteral("演示账号 admin   /   密码 admin123"),
+        QStringLiteral("管理员  admin / admin123\n读者  reader / reader123"),
         QStringLiteral("demoHint")));
 
     connect(loginButton, &QPushButton::clicked, this, &MainWindow::handleLogin);
@@ -116,85 +205,59 @@ QWidget *MainWindow::buildLoginPage()
     contentLayout->addWidget(formPanel);
     outer->addWidget(content, 0, Qt::AlignHCenter);
     outer->addStretch();
-    return page;
+    return makeScrollablePage(page);
 }
 
 QWidget *MainWindow::buildShellPage()
 {
-    auto *shell = new QWidget;
-    auto *shellLayout = new QHBoxLayout(shell);
-    shellLayout->setContentsMargins(0, 0, 0, 0);
-    shellLayout->setSpacing(0);
+    auto *shell = new PageShell(QStringLiteral("馆务工作台"));
+    m_navigation = shell->navigation;
+    m_pages = shell->pages;
+    m_userLabel = shell->identity;
 
-    auto *sidebar = new QFrame;
-    sidebar->setObjectName(QStringLiteral("sidebar"));
-    sidebar->setFixedWidth(230);
-    auto *sideLayout = new QVBoxLayout(sidebar);
-    sideLayout->setContentsMargins(20, 24, 20, 20);
-    sideLayout->setSpacing(8);
-    auto *brand = makeLabel(QStringLiteral("LibraryManager"),
-                            QStringLiteral("brand"));
-    auto *brandSub = makeLabel(QStringLiteral("馆务工作台"),
-                               QStringLiteral("brandSub"));
-    sideLayout->addWidget(brand);
-    sideLayout->addWidget(brandSub);
-    sideLayout->addSpacing(24);
-
-    m_navigation = new QListWidget;
-    m_navigation->setObjectName(QStringLiteral("navigation"));
-    m_navigation->setFrameShape(QFrame::NoFrame);
     const struct {
         QString title;
-        QStyle::StandardPixmap icon;
+        QString icon;
         QWidget *(MainWindow::*build)();
     } pages[] = {
-        {QStringLiteral("工作台"), QStyle::SP_DesktopIcon, &MainWindow::buildDashboardPage},
-        {QStringLiteral("图书与库存"), QStyle::SP_DirOpenIcon, &MainWindow::buildBooksPage},
-        {QStringLiteral("借还管理"), QStyle::SP_BrowserReload, &MainWindow::buildCirculationPage},
-        {QStringLiteral("读者管理"), QStyle::SP_FileDialogDetailedView, &MainWindow::buildReadersPage},
-        {QStringLiteral("统计报表"), QStyle::SP_FileDialogInfoView, &MainWindow::buildStatisticsPage},
-        {QStringLiteral("预约管理"), QStyle::SP_FileDialogListView, &MainWindow::buildReservationsPage},
+        {QStringLiteral("工作台"), QStringLiteral(":/icons/nav-dashboard.svg"), &MainWindow::buildDashboardPage},
+        {QStringLiteral("图书与库存"), QStringLiteral(":/icons/nav-books.svg"), &MainWindow::buildBooksPage},
+        {QStringLiteral("馆藏维护"), QStringLiteral(":/icons/nav-catalog-tools.svg"), &MainWindow::buildCatalogToolsPage},
+        {QStringLiteral("借阅与逾期记录"), QStringLiteral(":/icons/nav-loan-queries.svg"), &MainWindow::buildLoanQueriesPage},
+        {QStringLiteral("借还管理"), QStringLiteral(":/icons/nav-circulation.svg"), &MainWindow::buildCirculationPage},
+        {QStringLiteral("读者管理"), QStringLiteral(":/icons/nav-readers.svg"), &MainWindow::buildReadersPage},
+        {QStringLiteral("统计报表"), QStringLiteral(":/icons/nav-reports.svg"), &MainWindow::buildStatisticsPage},
+        {QStringLiteral("预约管理"), QStringLiteral(":/icons/nav-reservations.svg"), &MainWindow::buildReservationsPage},
     };
-    m_pages = new QStackedWidget;
-    for (const auto &page : pages) {
-        auto *item = new QListWidgetItem(style()->standardIcon(page.icon), page.title);
-        item->setSizeHint(QSize(0, 46));
-        m_navigation->addItem(item);
-        m_pages->addWidget((this->*page.build)());
-    }
-    sideLayout->addWidget(m_navigation, 1);
-    auto *logoutButton = new QPushButton(QStringLiteral("退出登录"));
-    logoutButton->setObjectName(QStringLiteral("logoutButton"));
-    sideLayout->addWidget(logoutButton);
+    for (const auto &page : pages)
+        shell->addPage(page.title, page.icon, (this->*page.build)());
+    if (m_session.isAdmin())
+        shell->addPage(QStringLiteral("系统管理"), QStringLiteral(":/icons/nav-system.svg"), buildSystemPage());
 
-    auto *mainArea = new QWidget;
-    auto *mainLayout = new QVBoxLayout(mainArea);
-    mainLayout->setContentsMargins(28, 20, 28, 22);
-    mainLayout->setSpacing(16);
-
-    auto *header = new QWidget;
-    header->setObjectName(QStringLiteral("topBar"));
-    auto *headerLayout = new QHBoxLayout(header);
-    headerLayout->setContentsMargins(0, 0, 0, 0);
-    m_pageTitle = makeLabel(QString(), QStringLiteral("pageTitle"));
-    m_userLabel = makeLabel(QString(), QStringLiteral("userChip"));
-    headerLayout->addWidget(m_pageTitle);
-    headerLayout->addStretch();
-    headerLayout->addWidget(m_userLabel);
-
-    mainLayout->addWidget(header);
-    mainLayout->addWidget(m_pages, 1);
-    shellLayout->addWidget(sidebar);
-    shellLayout->addWidget(mainArea, 1);
-
-    connect(m_navigation, &QListWidget::currentRowChanged,
-            m_pages, &QStackedWidget::setCurrentIndex);
-    connect(m_navigation, &QListWidget::currentItemChanged, this,
-            [this](QListWidgetItem *item) {
-        m_pageTitle->setText(item ? item->text() : QString());
+    connect(m_navigation, &QListWidget::currentRowChanged, this, [this](int index) {
+        if (!m_pages || index < 0 || index >= m_pages->count()) {
+            return;
+        }
+        const QString pageName = m_navigation->item(index)->text();
+        if (pageName == QStringLiteral("馆藏维护")) m_loadCatalogTools();
+        if (pageName == QStringLiteral("借阅与逾期记录")) m_loadLoanQueries();
+        if (pageName == QStringLiteral("系统管理")) refreshSystemPage();
+        if (pageName == QStringLiteral("预约管理")) refreshReservations();
+        if (QWidget *target = m_pages->currentWidget()) {
+            auto *effect = new QGraphicsOpacityEffect(target);
+            target->setGraphicsEffect(effect);
+            auto *anim = new QPropertyAnimation(effect, "opacity", target);
+            anim->setDuration(220);
+            anim->setStartValue(0.0);
+            anim->setEndValue(1.0);
+            anim->setEasingCurve(QEasingCurve::OutCubic);
+            connect(anim, &QPropertyAnimation::finished, target, [target] {
+                target->setGraphicsEffect(nullptr);
+            });
+            anim->start(QAbstractAnimation::DeleteWhenStopped);
+        }
     });
-    connect(logoutButton, &QPushButton::clicked,
-            this, &MainWindow::handleLogout);
+    connect(shell->logout, &QPushButton::clicked, this, &MainWindow::handleLogout);
     m_navigation->setCurrentRow(0);
     return shell;
 }
@@ -225,24 +288,40 @@ void MainWindow::handleLogin()
         result.data.value(QStringLiteral("authenticated")).toBool(),
         result.data.value(QStringLiteral("session_generation")).toLongLong()};
 
-    if (!context.isStaff()) {
-        m_loginError->setText(QStringLiteral("馆务工作台仅供管理员和馆员使用"));
+    if (context.role == lib::Role::Reader) {
+        lib::PersonalService service(Database::connection());
+        const lib::Result overview = service.getOwnOverview(context);
+        if (!overview.ok()) {
+            m_loginError->setText(overview.message);
+            m_passwordEdit->selectAll();
+            m_passwordEdit->setFocus();
+            return;
+        }
+        m_session = UserSession::fromOperatorContext(context);
+        m_session.displayName = result.data.value(QStringLiteral("display_name")).toString();
+        m_readerPortal = buildReaderPortal(overview.data);
+        m_rootStack->addWidget(m_readerPortal);
+        m_rootStack->setCurrentWidget(m_readerPortal);
+        m_passwordEdit->clear();
+        showStatus(QStringLiteral("登录成功"), true);
         return;
     }
 
     m_session = UserSession::fromOperatorContext(context);
     m_session.displayName = result.data.value(
         QStringLiteral("display_name")).toString();
-    if (!m_pages) {
-        m_rootStack->addWidget(buildShellPage());
+    if (!m_staffShell) {
+        m_staffShell = buildShellPage();
+        m_rootStack->addWidget(m_staffShell);
     }
     m_userLabel->setText(QStringLiteral("%1  ·  %2")
                              .arg(m_session.displayName,
                                   m_session.isAdmin() ? QStringLiteral("管理员")
                                                       : QStringLiteral("馆员")));
-    m_rootStack->setCurrentIndex(1);
+    m_rootStack->setCurrentWidget(m_staffShell);
     m_navigation->setCurrentRow(0);
     m_passwordEdit->clear();
+    processExpiredReservations();
     refreshAll();
     showStatus(QStringLiteral("登录成功，欢迎进入馆务工作台"), true);
 }
@@ -256,6 +335,20 @@ void MainWindow::handleLogout()
     m_passwordEdit->setText(QStringLiteral("admin123"));
     m_loginError->clear();
     m_rootStack->setCurrentIndex(0);
+    if (m_staffShell) {
+        m_rootStack->removeWidget(m_staffShell);
+        m_staffShell->deleteLater();
+        m_staffShell = nullptr;
+        m_loadCatalogTools = {};
+        m_loadLoanQueries = {};
+        m_loadReservations = {};
+        m_loadSystemTable = {};
+    }
+    if (m_readerPortal) {
+        m_rootStack->removeWidget(m_readerPortal);
+        m_readerPortal->deleteLater();
+        m_readerPortal = nullptr;
+    }
     m_usernameEdit->setFocus();
 }
 
@@ -286,5 +379,10 @@ void MainWindow::showStatus(const QString &message, bool success)
     statusBar()->setProperty("success", success);
     statusBar()->style()->unpolish(statusBar());
     statusBar()->style()->polish(statusBar());
-    statusBar()->showMessage(message, 5000);
+    m_statusLabel->setText(message);
+    m_statusLabel->setToolTip(message.toHtmlEscaped());
+    if (m_toast && m_rootStack
+        && (m_rootStack->currentWidget() == m_staffShell || m_rootStack->currentWidget() == m_readerPortal)) {
+        m_toast->showMessage(message, success);
+    }
 }

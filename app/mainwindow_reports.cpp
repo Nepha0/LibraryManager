@@ -4,6 +4,7 @@
 #include <QColor>
 #include <QFileDialog>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -22,21 +23,38 @@ QWidget *MainWindow::buildDashboardPage()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(16);
 
-    auto *introRow = new QHBoxLayout;
-    auto *intro = new QVBoxLayout;
-    intro->addWidget(makeLabel(QStringLiteral("馆藏运营概览"),
-                               QStringLiteral("sectionTitle")));
-    intro->addWidget(makeLabel(
-        QStringLiteral("借阅状态与关键数据会随业务操作实时更新。"),
-        QStringLiteral("mutedText")));
-    auto *addButton = makePrimaryButton(QStringLiteral("新增馆藏"));
-    auto *borrowButton = new QPushButton(QStringLiteral("办理借阅"));
-    borrowButton->setProperty("role", QStringLiteral("secondary"));
-    introRow->addLayout(intro);
-    introRow->addStretch();
-    introRow->addWidget(addButton);
-    introRow->addWidget(borrowButton);
-    layout->addLayout(introRow);
+    layout->addWidget(makeLabel(QStringLiteral("馆藏运营概览"), QStringLiteral("sectionTitle")));
+    layout->addWidget(makeLabel(QStringLiteral("借阅状态与关键数据会随业务操作实时更新。"),
+                                QStringLiteral("mutedText")));
+
+    auto *shortcuts = new QGridLayout;
+    shortcuts->setSpacing(12);
+    const struct {
+        QString label;
+        QString page;
+        std::function<void()> action;
+    } entries[] = {
+        {QStringLiteral("新增馆藏"), QStringLiteral("图书与库存"), [this] { m_bookTitle->setFocus(); }},
+        {QStringLiteral("办理借阅"), QStringLiteral("借还管理"), [this] { m_borrowReaderNo->setFocus(); }},
+        {QStringLiteral("办理归还"), QStringLiteral("借还管理"), [this] { locateReturnLoan(); }},
+        {QStringLiteral("图书检索"), QStringLiteral("图书与库存"), [this] { m_bookSearch->setFocus(); }},
+        {QStringLiteral("读者管理"), QStringLiteral("读者管理"), {}},
+        {QStringLiteral("预约管理"), QStringLiteral("预约管理"), {}},
+    };
+    constexpr int columns = 3;
+    for (int column = 0; column < columns; ++column)
+        shortcuts->setColumnStretch(column, 1);
+    int index = 0;
+    for (const auto &entry : entries) {
+        auto *button = new QPushButton(entry.label);
+        button->setMinimumHeight(44);
+        shortcuts->addWidget(button, index / columns, index % columns);
+        connect(button, &QPushButton::clicked, this, [this, entry] {
+            if (selectStaffPage(entry.page) && entry.action) entry.action();
+        });
+        ++index;
+    }
+    layout->addLayout(shortcuts);
 
     auto *metrics = new QHBoxLayout;
     metrics->setSpacing(12);
@@ -48,7 +66,12 @@ QWidget *MainWindow::buildDashboardPage()
                                   QStringLiteral("orange")));
     metrics->addWidget(makeMetric(QStringLiteral("已逾期"), &m_overdueStat,
                                   QStringLiteral("red")));
+    metrics->addWidget(makeMetric(QStringLiteral("今日应还"), &m_dueTodayStat, QStringLiteral("orange")));
+    metrics->addWidget(makeMetric(QStringLiteral("待处理预约"), &m_pendingReservationsStat, QStringLiteral("blue")));
     layout->addLayout(metrics);
+
+    auto *contentRow = new QHBoxLayout;
+    contentRow->setSpacing(14);
 
     auto *recentPanel = makePanel();
     auto *recentLayout = new QVBoxLayout(recentPanel);
@@ -66,16 +89,22 @@ QWidget *MainWindow::buildDashboardPage()
         QStringLiteral("应还日期"), QStringLiteral("状态")
     });
     recentLayout->addWidget(m_dashboardLoans);
-    layout->addWidget(recentPanel, 1);
 
-    connect(addButton, &QPushButton::clicked, this, [this] {
-        m_navigation->setCurrentRow(1);
-        m_bookTitle->setFocus();
-    });
-    connect(borrowButton, &QPushButton::clicked, this, [this] {
-        m_navigation->setCurrentRow(2);
-        m_borrowReaderNo->setFocus();
-    });
+    auto *chartPanel = makePanel();
+    chartPanel->setFixedWidth(290);
+    auto *chartLayout = new QVBoxLayout(chartPanel);
+    chartLayout->setContentsMargins(20, 18, 20, 18);
+    chartLayout->addWidget(makeLabel(QStringLiteral("馆藏分布"),
+                                     QStringLiteral("panelTitle")));
+    chartLayout->addWidget(makeLabel(
+        QStringLiteral("实时库存与流通状态"), QStringLiteral("mutedText")));
+    m_dashboardChart = new DashboardChartWidget;
+    chartLayout->addWidget(m_dashboardChart, 1);
+
+    contentRow->addWidget(recentPanel, 1);
+    contentRow->addWidget(chartPanel);
+    layout->addLayout(contentRow, 1);
+
     return page;
 }
 
@@ -144,10 +173,23 @@ void MainWindow::refreshDashboard()
 {
     QString error;
     const DashboardStats stats = m_statisticsService.dashboard(m_session, &error);
-    m_titlesStat->setText(QString::number(stats.titles));
-    m_availableStat->setText(QString::number(stats.availableCopies));
-    m_activeLoansStat->setText(QString::number(stats.activeLoans));
-    m_overdueStat->setText(QString::number(stats.overdueLoans));
+    const auto count = [&error](int value) {
+        return error.isEmpty() ? QString::number(value) : QStringLiteral("暂无数据");
+    };
+    m_titlesStat->setText(count(stats.titles));
+    m_availableStat->setText(count(stats.availableCopies));
+    m_activeLoansStat->setText(count(stats.activeLoans));
+    m_overdueStat->setText(count(stats.overdueLoans));
+    m_dueTodayStat->setText(count(stats.dueToday));
+    m_pendingReservationsStat->setText(count(stats.pendingReservations));
+    if (m_dashboardChart) {
+        m_dashboardChart->setBars({
+            {QStringLiteral("书目"), stats.titles},
+            {QStringLiteral("可借"), stats.availableCopies},
+            {QStringLiteral("借出"), stats.activeLoans},
+            {QStringLiteral("逾期"), stats.overdueLoans},
+        });
+    }
 
     const auto loans = m_circulationService.activeLoans(m_session, &error);
     m_dashboardLoans->setRowCount(loans.size());
@@ -179,7 +221,7 @@ void MainWindow::refreshStatistics()
     const auto history = m_statisticsService.loanHistory(m_session, 500, &error);
     m_reportTitles->setText(QString::number(stats.titles));
     m_reportReaders->setText(QString::number(stats.readers));
-    m_reportLoans->setText(QString::number(history.size()));
+    m_reportLoans->setText(QString::number(stats.totalLoans));
     m_reportOverdue->setText(QString::number(stats.overdueLoans));
 
     m_historyTable->setRowCount(history.size());

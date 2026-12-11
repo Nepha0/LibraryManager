@@ -23,10 +23,13 @@ public:
     // eligibility 为 B 端资格判断端口（续借场景只消费账号类原因），可为空（仅测试）
     explicit RenewService(QSqlDatabase db, EligibilityFn eligibility = {});
 
+    Result checkRenewal(const OperatorContext& op, qint64 loanId);
     Result renew(const OperatorContext& op, qint64 loanId);
     // → data: { loan_id, new_due_at, renew_count }
 
 private:
+    Result processRenewal(const OperatorContext& op, qint64 loanId, bool apply);
+
     QSqlDatabase m_db;
     EligibilityFn m_eligibility;
 };

@@ -17,6 +17,7 @@ class PersonalService {
 public:
     explicit PersonalService(QSqlDatabase db);
 
+    Result getOwnOverview(const OperatorContext& op);
     Result getPersonalOverview(const OperatorContext& op, qint64 readerId);
     // → data: {
     //     profile:      { reader_id, reader_no, name, phone, status, registered_at },

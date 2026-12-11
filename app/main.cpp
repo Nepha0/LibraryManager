@@ -4,13 +4,36 @@
 
 #include <QApplication>
 #include <QDebug>
+#include <QEvent>
 #include <QFile>
+#include <QLabel>
 #include <QMessageBox>
 #include <QTimer>
+
+namespace {
+class SelectableTextFilter : public QObject
+{
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::Polish) {
+            if (auto *label = qobject_cast<QLabel *>(watched)) {
+                label->setTextInteractionFlags(label->textInteractionFlags()
+                    | Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
+} // namespace
 
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+    app.installEventFilter(new SelectableTextFilter(&app));
     app.setOrganizationName(QStringLiteral("LibraryTeam"));
     app.setApplicationName(QStringLiteral("LibraryManager"));
 
@@ -40,12 +63,17 @@ int main(int argc, char *argv[])
     window.show();
     if (uiSmoke) {
         QTimer::singleShot(0, &window, [&app, &window] {
+            if (!window.checkReaderDemoSession()) {
+                qCritical() << "UI smoke test failed during reader login, catalog search or logout.";
+                app.exit(4);
+                return;
+            }
             if (!window.openDemoSession()) {
                 qCritical() << "UI smoke test could not open the dashboard.";
                 app.exit(3);
                 return;
             }
-            qInfo() << "UI smoke test passed: login and dashboard.";
+            qInfo() << "UI smoke test passed: reader catalog, administrator pages and librarian permissions.";
             QTimer::singleShot(200, &app, &QCoreApplication::quit);
         });
     }

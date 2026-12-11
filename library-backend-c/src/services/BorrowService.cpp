@@ -12,7 +12,7 @@ BorrowService::BorrowService(QSqlDatabase db, CopyService* copies, EligibilityFn
 
 // ===================== 借阅 =====================
 Result BorrowService::borrow(const OperatorContext& op, qint64 readerId, const QString& copyBarcode,
-                             const LoanAuditFn& audit)
+                             const LoanAuditFn& audit, qint64 expectedReservationId)
 {
     // 1) 操作者校验
     if (!op.authenticated)
@@ -68,25 +68,26 @@ Result BorrowService::borrow(const OperatorContext& op, qint64 readerId, const Q
         QSqlQuery rq(m_db);
         rq.prepare(QStringLiteral(
             "SELECT id, reader_id, pickup_deadline FROM reservations "
-            "WHERE book_id = ? AND status = 'ready_to_pick' ORDER BY id LIMIT 1"));
+            "WHERE book_id = ? AND reader_id = ? AND status = 'ready_to_pick' ORDER BY id LIMIT 1"));
         rq.addBindValue(copy.value(QStringLiteral("book_id")).toLongLong());
+        rq.addBindValue(readerId);
         if (!rq.exec())
             return Result::fail(ErrorCode::DbError, QStringLiteral("查询预约状态失败: %1").arg(rq.lastError().text()));
         if (!rq.next())
             return failC(ErrorCodeC::CopyNotAvailable,
-                         QStringLiteral("该副本为预约保留状态，但无有效待取预约（可能已超时失效）"));
-        const qint64 resvReaderId = rq.value(1).toLongLong();
+                         QStringLiteral("该副本为预约保留状态，该读者没有这本书的待取预约"));
         const QDateTime deadline = readDateTimeValue(rq.value(2));
         if (deadline.isValid() && deadline < QDateTime::currentDateTime())
             return failC(ErrorCodeC::CopyNotAvailable, QStringLiteral("该预约已超过待取截止时间，已失效"));
-        if (resvReaderId != readerId)
-            return failC(ErrorCodeC::CopyNotAvailable, QStringLiteral("该副本为预约保留，仅预约读者本人可取书借阅"));
         pickupResvId = rq.value(0).toLongLong();
     } else if (copyStatus != QStringLiteral("available")) {
         // 3b) 普通借阅：副本必须是在馆可借
         return failC(ErrorCodeC::CopyNotAvailable,
                      QStringLiteral("该副本当前不可借（状态：%1）").arg(copyStatusDisplayName(copyStatus)));
     }
+    if (expectedReservationId > 0 && pickupResvId != expectedReservationId)
+        return failC(ErrorCodeC::IllegalReservationTransition,
+                     QStringLiteral("该条码不对应所选的待取预约，请核对副本"));
     const qint64 copyId = copy.value(QStringLiteral("copy_id")).toLongLong();
     const qint64 bookId = copy.value(QStringLiteral("book_id")).toLongLong();
 
@@ -128,6 +129,8 @@ Result BorrowService::borrow(const OperatorContext& op, qint64 readerId, const Q
     if (!q.exec())
         return rollbackFail(ErrorCode::DbError, QStringLiteral("写入借阅记录失败: %1").arg(q.lastError().text()));
     const qint64 loanId = q.lastInsertId().toLongLong();
+    if (!op.isStaff())
+        return Result::fail(ErrorCode::NoPermission, QStringLiteral("仅馆务人员可查询借阅记录"));
     if (loanId <= 0)
         return rollbackFail(ErrorCode::DbError, QStringLiteral("无法读取新增借阅记录编号"));
 
@@ -243,6 +246,8 @@ Result BorrowService::listLoans(const OperatorContext& op, const QVariantMap& fi
 {
     if (!op.authenticated)
         return Result::fail(ErrorCode::NotAuthenticated, QStringLiteral("未登录"));
+    if (!op.isStaff())
+        return Result::fail(ErrorCode::NoPermission, QStringLiteral("仅馆务人员可查询借阅记录"));
     if (!pageParamsValid(page, pageSize))
         return Result::fail(ErrorCode::InvalidPage,
                             QStringLiteral("分页参数非法：page=%1, pageSize=%2").arg(page).arg(pageSize));
@@ -275,6 +280,11 @@ Result BorrowService::listLoans(const OperatorContext& op, const QVariantMap& fi
         where << QStringLiteral("l.book_id = ?");
         binds << bookId.toLongLong();
     }
+    const QString exactBarcode = filter.value(QStringLiteral("barcode_exact")).toString().trimmed();
+    if (!exactBarcode.isEmpty()) {
+        where << QStringLiteral("bc.copy_code = ?");
+        binds << exactBarcode;
+    }
     const QString barcode = filter.value(QStringLiteral("barcode")).toString().trimmed();
     if (!barcode.isEmpty()) {
         where << QStringLiteral("bc.copy_code LIKE ?");
@@ -284,6 +294,11 @@ Result BorrowService::listLoans(const OperatorContext& op, const QVariantMap& fi
     if (!readerNo.isEmpty()) {
         where << QStringLiteral("r.reader_no LIKE ?");
         binds << QStringLiteral("%%1%").arg(readerNo);
+    }
+    const auto title = filter.value(QStringLiteral("title")).toString().trimmed();
+    if (!title.isEmpty()) {
+        where << QStringLiteral("b.title LIKE ?");
+        binds << QStringLiteral("%") + title + QStringLiteral("%");
     }
     const QString from = filter.value(QStringLiteral("from")).toString().trimmed();
     if (!from.isEmpty()) {
@@ -322,16 +337,18 @@ Result BorrowService::listLoans(const OperatorContext& op, const QVariantMap& fi
     const int total = q.value(0).toInt();
 
     // 当前页
-    q.prepare(sql + QStringLiteral(" ORDER BY l.borrowed_at DESC, l.id DESC LIMIT ? OFFSET ?"));
-    for (const QVariant& b : binds) q.addBindValue(b);
-    q.addBindValue(pageSize);
-    q.addBindValue((page - 1) * pageSize);
-    if (!q.exec())
-        return Result::fail(ErrorCode::DbError, QStringLiteral("查询借阅记录失败: %1").arg(q.lastError().text()));
+    q.finish();
+    QSqlQuery pageQuery(m_db);
+    pageQuery.prepare(sql + QStringLiteral(" ORDER BY l.borrowed_at DESC, l.id DESC LIMIT ? OFFSET ?"));
+    for (const QVariant& b : binds) pageQuery.addBindValue(b);
+    pageQuery.addBindValue(pageSize);
+    pageQuery.addBindValue((page - 1) * pageSize);
+    if (!pageQuery.exec())
+        return Result::fail(ErrorCode::DbError, QStringLiteral("查询借阅记录失败: %1").arg(pageQuery.lastError().text()));
 
     Result r = Result::success();
-    while (q.next())
-        r.list.append(loanRowFromQuery(q));
+    while (pageQuery.next())
+        r.list.append(loanRowFromQuery(pageQuery));
     r.total = total;
     return r;
 }

@@ -153,6 +153,7 @@ enum class ErrorCodeB {
     BorrowLimitReached       = 2105, // 已达到借阅上限
     ReaderHasBorrowRecords   = 2106, // 读者存在未归还借阅
     InvalidReaderId           = 2107, // 读者 ID 非法
+    ReaderAccountAlreadyLinked = 2108, // 账号或档案已绑定
     ParamNotFound             = 2201, // 系统参数不存在
     InvalidParamValue         = 2202, // 系统参数值非法
     LogQueryDenied            = 2301  // 无权查看操作日志

@@ -39,8 +39,11 @@ DashboardStats StatisticsService::dashboard(
             "(SELECT COUNT(*) FROM loans WHERE returned_at IS NULL), "
             "(SELECT COUNT(*) FROM loans "
             " WHERE returned_at IS NULL "
-            " AND due_at < CURRENT_TIMESTAMP), "
-            "(SELECT COUNT(*) FROM readers WHERE active = 1)"))) {
+            " AND due_at < CURRENT_DATE), "
+            "(SELECT COUNT(*) FROM readers WHERE active = 1), "
+            "(SELECT COUNT(*) FROM loans WHERE returned_at IS NULL AND due_at = CURRENT_DATE), "
+            "(SELECT COUNT(*) FROM reservations WHERE status IN ('waiting', 'ready_to_pick')), "
+            "(SELECT COUNT(*) FROM loans)"))) {
         if (error) {
             *error = query.lastError().text();
         }
@@ -53,6 +56,9 @@ DashboardStats StatisticsService::dashboard(
         stats.activeLoans = query.value(3).toInt();
         stats.overdueLoans = query.value(4).toInt();
         stats.readers = query.value(5).toInt();
+        stats.dueToday = query.value(6).toInt();
+        stats.pendingReservations = query.value(7).toInt();
+        stats.totalLoans = query.value(8).toInt();
     }
     if (error) {
         error->clear();

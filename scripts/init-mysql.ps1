@@ -1,6 +1,7 @@
 param(
     [string]$Dsn = $(if ($env:LIBRARYMANAGER_DSN) { $env:LIBRARYMANAGER_DSN } else { 'LibraryManagerDSN' }),
-    [switch]$Smoke
+    [switch]$Smoke,
+    [switch]$DemoReaderOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,10 +37,13 @@ try {
         [void]$command.ExecuteNonQuery()
         $databaseDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'database'
         $files = @(
-            'migrations/mysql/001_backend_b.sql'
-            'migrations/mysql/002_demo_catalog.sql'
-            'migrations/mysql/003_unified_schema_v1.sql'
-            'seeds/demo_catalog.sql'
+            if (-not $DemoReaderOnly) {
+                'migrations/mysql/001_backend_b.sql'
+                'migrations/mysql/002_demo_catalog.sql'
+                'migrations/mysql/003_unified_schema_v1.sql'
+                'seeds/demo_catalog.sql'
+            }
+            'seeds/demo_reader.sql'
         )
         foreach ($file in $files) {
             $content = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $databaseDirectory $file)
@@ -57,7 +61,7 @@ try {
                 # The unified-schema migration performs conditional DDL with its
                 # own prepared statements. MySQL does not permit nesting those
                 # statements inside the UTF-8 wrapper used below.
-                if ($sql -match '^(PREPARE|EXECUTE|DEALLOCATE|SET)\b') {
+                if ($sql -match '^(PREPARE|EXECUTE|DEALLOCATE|SET|START TRANSACTION|COMMIT)\b') {
                     $command.CommandText = $sql
                     [void]$command.ExecuteNonQuery()
                     continue

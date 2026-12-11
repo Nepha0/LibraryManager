@@ -1,5 +1,8 @@
 #include "mainwindow.h"
 #include "windowwidgets.h"
+#include "servicewidgets.h"
+#include "../library-backend-c/src/services/ReservationService.h"
+#include <QInputDialog>
 #include "backendintegration.h"
 #include "../common/database.h"
 #include "../library-backend-a/src/services/CopyService.h"
@@ -49,8 +52,43 @@ QWidget *MainWindow::buildCirculationPage()
     auto *borrowButton = makePrimaryButton(QStringLiteral("确认借出"));
     borrowRow->addWidget(m_borrowReaderNo, 2);
     borrowRow->addWidget(m_borrowCopy, 4);
+    auto *preview = new QPushButton(QStringLiteral("核对读者与副本"));
+    borrowRow->addWidget(preview);
     borrowRow->addWidget(borrowButton);
-    borrowLayout->addLayout(borrowRow);
+    auto *previewLabel = makeLabel({}, QStringLiteral("mutedText"));
+    previewLabel->setTextFormat(Qt::PlainText);
+    previewLabel->setWordWrap(true);
+    borrowLayout->addWidget(previewLabel);
+    connect(preview, &QPushButton::clicked, this, [this, previewLabel] {
+        if (!checkPermission(Permission::ManageCirculation)) return;
+        QString error;
+        const auto readerId = findReaderId(m_borrowReaderNo->text(), &error);
+        if (readerId <= 0) { previewLabel->setText(error); return; }
+        const auto op = operatorContext();
+        const auto reader = m_readerService.getReader(op, readerId);
+        const auto eligibility = m_readerService.checkReaderEligibility(op, readerId);
+        if (!reader.ok() || !eligibility.ok()) {
+            previewLabel->setText(!reader.ok() ? reader.message : eligibility.message);
+            return;
+        }
+        const auto copy = lib::CopyService(Database::connection()).getCopyByBarcode(op, borrowBarcode());
+        QStringList messages{QStringLiteral("%1（%2） 当前借阅 %3／%4 册")
+            .arg(reader.data.value("name").toString(), reader.data.value("reader_no").toString(),
+                 eligibility.data.value("active_loans").toString(), eligibility.data.value("borrow_limit").toString())};
+        for (const auto &reason : eligibility.data.value("reasons").toList()) messages.append(reason.toString());
+        if (copy.ok()) {
+            messages.append(QStringLiteral("%1 · %2 · %3").arg(copy.data.value("book_title").toString(),
+                copy.data.value("barcode").toString(), copy.data.value("status_text").toString()));
+            if (copy.data.value("book_status").toString() == QStringLiteral("shelved_off"))
+                messages.append(QStringLiteral("图书已下架"));
+            else if (copy.data.value("status").toString() == QStringLiteral("reserved"))
+                messages.append(QStringLiteral("仅限预约读者取书"));
+        } else messages.append(copy.message);
+        previewLabel->setText(messages.join(QLatin1Char('\n')));
+    });
+    connect(m_borrowReaderNo, &QLineEdit::textChanged, previewLabel, &QLabel::clear);
+    connect(m_borrowCopy, &QComboBox::editTextChanged, previewLabel, &QLabel::clear);
+    borrowLayout->insertLayout(1, borrowRow);
     layout->addWidget(borrowPanel);
 
     auto *loansPanel = makePanel();
@@ -65,6 +103,9 @@ QWidget *MainWindow::buildCirculationPage()
     auto *returnButton = new QPushButton(QStringLiteral("归还所选"));
     returnButton->setProperty("role", QStringLiteral("danger"));
     loansHeader->addWidget(returnButton);
+    auto *locateReturn = new QPushButton(QStringLiteral("按条码／记录号归还"));
+    loansHeader->addWidget(locateReturn);
+    connect(locateReturn, &QPushButton::clicked, this, &MainWindow::locateReturnLoan);
     loansLayout->addLayout(loansHeader);
     m_activeLoansTable = makeTable({
         QStringLiteral("读者"), QStringLiteral("读者编号"),
@@ -75,14 +116,25 @@ QWidget *MainWindow::buildCirculationPage()
     loansLayout->addWidget(m_activeLoansTable);
     layout->addWidget(loansPanel, 1);
 
-    connect(borrowButton, &QPushButton::clicked,
-            this, &MainWindow::borrowBook);
+    connect(borrowButton, &QPushButton::clicked, this, [this, borrowButton] {
+        borrowButton->setEnabled(false);
+        borrowBook();
+        borrowButton->setEnabled(true);
+    });
     connect(m_borrowReaderNo, &QLineEdit::returnPressed,
-            this, &MainWindow::borrowBook);
+            borrowButton, &QPushButton::click);
     connect(returnButton, &QPushButton::clicked,
             this, &MainWindow::returnSelectedBook);
     connect(renewButton, &QPushButton::clicked, this, &MainWindow::renewSelectedLoan);
     return page;
+}
+
+QString MainWindow::borrowBarcode() const
+{
+    const QString text = m_borrowCopy->currentText().trimmed();
+    const int index = m_borrowCopy->currentIndex();
+    return index >= 0 && text == m_borrowCopy->itemText(index)
+                                ? m_borrowCopy->itemData(index).toString() : text;
 }
 
 void MainWindow::borrowBook()
@@ -97,10 +149,7 @@ void MainWindow::borrowBook()
         return;
     }
 
-    const QString text = m_borrowCopy->currentText().trimmed();
-    const int index = m_borrowCopy->currentIndex();
-    const QString barcode = index >= 0 && text == m_borrowCopy->itemText(index)
-                                ? m_borrowCopy->itemData(index).toString() : text;
+    const auto barcode = borrowBarcode();
     const auto db = Database::connection();
     lib::CopyService copies(db);
     lib::BorrowService service(db, &copies, BackendIntegration::readerEligibility(m_session));
@@ -125,13 +174,55 @@ void MainWindow::returnSelectedBook()
         showStatus(QStringLiteral("请先选择要归还的借阅记录"), false);
         return;
     }
+    confirmReturnLoan(loanId);
+}
+
+void MainWindow::locateReturnLoan()
+{
+    if (!checkPermission(Permission::ManageCirculation)) return;
+    bool accepted = false;
+    const auto type = QInputDialog::getItem(this, QStringLiteral("定位借阅记录"), QStringLiteral("查找方式"),
+        {QStringLiteral("副本条码"), QStringLiteral("借阅记录号")}, 0, false, &accepted);
+    if (!accepted) return;
+    const auto input = QInputDialog::getText(this, QStringLiteral("定位借阅记录"), type,
+        QLineEdit::Normal, {}, &accepted).trimmed();
+    if (!accepted || input.isEmpty()) return;
+    if (type == QStringLiteral("借阅记录号")) {
+        confirmReturnLoan(input.toLongLong());
+        return;
+    }
+    lib::BorrowService service(Database::connection(), nullptr, {});
+    const auto result = service.listLoans(operatorContext(), {{"barcode_exact", input}, {"status", "active"}}, 1, 1);
+    if (!result.ok() || result.list.isEmpty()) {
+        showStatus(result.ok() ? QStringLiteral("该条码没有在借记录") : result.message, false);
+        return;
+    }
+    confirmReturnLoan(result.list.first().toMap().value("loan_id").toLongLong());
+}
+
+void MainWindow::confirmReturnLoan(qint64 loanId)
+{
     const auto db = Database::connection();
+    const auto op = operatorContext();
+    const auto loan = lib::BorrowService(db, nullptr, {}).getLoan(op, loanId);
+    if (!loan.ok() || !loan.data.value("returned_at").toString().isEmpty()) {
+        showStatus(loan.ok() ? QStringLiteral("该借阅记录已归还") : loan.message, false);
+        return;
+    }
     lib::CopyService copies(db);
-    lib::ReturnService service(db, &copies);
+    lib::ReservationService reservations(db, &copies);
+    const auto waiting = reservations.listReservations(op, {{"book_id", loan.data.value("book_id")}, {"status", "waiting"}}, 1, 1);
+    QString prompt = QStringLiteral("读者：%1\n图书：%2\n借出：%3\n应还：%4")
+        .arg(loan.data.value("reader_name").toString(), loan.data.value("title").toString(),
+             loan.data.value("borrowed_at").toString(), loan.data.value("due_at").toString());
+    if (loan.data.value("overdue_days").toInt() > 0)
+        prompt += QStringLiteral("\n已逾期 %1 天").arg(loan.data.value("overdue_days").toInt());
+    if (waiting.ok() && waiting.total > 0)
+        prompt += QStringLiteral("\n归还后将优先保留给队首预约读者。");
+    if (!ServiceWidgets::confirm(this, prompt + QStringLiteral("\n\n确认归还？"))) return;
     const auto audit = BackendIntegration::loanAudit(m_session, QStringLiteral("LOAN_RETURN"),
         QStringLiteral("归还借阅记录 %1").arg(loanId));
-    finishCirculationAction(service.returnBook(operatorContext(),
-                            {{QStringLiteral("loan_id"), loanId}}, audit));
+    finishCirculationAction(lib::ReturnService(db, &copies).returnBook(op, {{"loan_id", loanId}}, audit));
 }
 
 void MainWindow::renewSelectedLoan()

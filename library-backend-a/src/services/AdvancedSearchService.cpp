@@ -66,7 +66,7 @@ Result AdvancedSearchService::advancedSearch(const OperatorContext& op,
     // ---------- 排序参数校验 ----------
     QString orderCol;
     if (sortBy == QStringLiteral("title"))
-        orderCol = QStringLiteral("b.title COLLATE NOCASE");
+        orderCol = QStringLiteral("LOWER(b.title)");
     else if (sortBy == QStringLiteral("publish_date"))
         orderCol = QStringLiteral("b.publish_date");
     else if (sortBy == QStringLiteral("available"))
@@ -75,7 +75,7 @@ Result AdvancedSearchService::advancedSearch(const OperatorContext& op,
         return Result::fail(ErrorCode::InvalidCondition,
                             QStringLiteral("排序字段非法：%1（仅支持 title / publish_date / available）").arg(sortBy));
     const QString orderBy =
-        QStringLiteral(" ORDER BY %1 %2").arg(orderCol, ascending ? QStringLiteral("ASC")
+        QStringLiteral(" ORDER BY %1 %2, b.id ASC").arg(orderCol, ascending ? QStringLiteral("ASC")
                                                                   : QStringLiteral("DESC"));
 
     // ---------- 条件解析 ----------
@@ -161,7 +161,9 @@ Result AdvancedSearchService::advancedSearch(const OperatorContext& op,
             invalidReasons << QStringLiteral("出版年区间非法：起始年(%1)大于结束年(%2)")
                                   .arg(yf.toInt()).arg(yt.toInt());
         } else if (hasFrom || hasTo) {
-            const QString yearExpr = QStringLiteral("CAST(substr(b.publish_date, 1, 4) AS INTEGER)");
+            const QString yearExpr = m_db.driverName() == QStringLiteral("QSQLITE")
+                ? QStringLiteral("CAST(substr(b.publish_date, 1, 4) AS INTEGER)")
+                : QStringLiteral("YEAR(b.publish_date)");
             if (hasFrom) {
                 where << QStringLiteral("%1 >= ?").arg(yearExpr);
                 binds << yf.toInt();

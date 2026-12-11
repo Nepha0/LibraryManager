@@ -45,6 +45,9 @@ QVariantMap readerToMap(const ReaderInfo &reader)
     value.insert(QStringLiteral("name"), reader.name);
     value.insert(QStringLiteral("phone"), reader.phone);
     value.insert(QStringLiteral("active_loans"), reader.activeLoans);
+    value.insert(QStringLiteral("current_loan_count"), reader.activeLoans);
+    value.insert(QStringLiteral("overdue_count"), reader.overdueLoans);
+    value.insert(QStringLiteral("current_reservation_count"), reader.activeReservations);
     value.insert(QStringLiteral("enabled"), reader.enabled);
     return value;
 }
@@ -52,13 +55,10 @@ QVariantMap readerToMap(const ReaderInfo &reader)
 QVariantMap readerDetailToMap(const ReaderDetail &detail)
 {
     QVariantMap value = readerToMap(detail.info);
+    value.insert(QStringLiteral("username"), detail.username);
     value.insert(QStringLiteral("total_loans"), detail.totalLoans);
     value.insert(QStringLiteral("returned_loans"), detail.returnedLoans);
-    value.insert(QStringLiteral("overdue_loans"), detail.overdueLoans);
-    // 这些字段由 C 侧在联调时补充当前预约和实时逾期聚合；B 先保留稳定的契约位。
-    value.insert(QStringLiteral("current_loan_count"), detail.info.activeLoans);
-    value.insert(QStringLiteral("current_reservation_count"), 0);
-    value.insert(QStringLiteral("overdue_count"), detail.overdueLoans);
+    value.insert(QStringLiteral("overdue_loans"), detail.info.overdueLoans);
     return value;
 }
 
@@ -89,6 +89,67 @@ lib::Result ReaderService::addReader(
                        data,
                        {},
                        1};
+}
+
+lib::Result ReaderService::linkReaderAccount(const lib::OperatorContext &context,
+                                             qint64 readerId, const QString &username)
+{
+    const auto permission = PermissionService::requirePermission(context, Permission::ManageUsers);
+    if (!permission.ok()) return permission;
+    const QString account = username.trimmed();
+    if (readerId <= 0) return lib::failB(lib::ErrorCodeB::InvalidReaderId, QStringLiteral("无效的读者ID"));
+    if (account.isEmpty()) return lib::Result::fail(lib::ErrorCode::MissingField, QStringLiteral("请输入读者登录账号"));
+
+    auto db = Database::connection();
+    const auto dbError = lib::Result::fail(lib::ErrorCode::DbError, QStringLiteral("绑定读者账号失败"));
+    if (!db.transaction()) return dbError;
+    const auto abort = [&db](const lib::Result &result) {
+        db.rollback();
+        return result;
+    };
+    QSqlQuery user(db);
+    user.prepare(QStringLiteral("SELECT id, role, active FROM users WHERE username = ? FOR UPDATE"));
+    user.addBindValue(account);
+    if (!user.exec()) return abort(dbError);
+    if (!user.next()) return abort(lib::failB(lib::ErrorCodeB::UserNotFound, QStringLiteral("找不到该账号")));
+    const qint64 userId = user.value(0).toLongLong();
+    const QString role = user.value(1).toString();
+    const bool enabled = user.value(2).toBool();
+    user.finish();
+    if (role != QStringLiteral("reader"))
+        return abort(lib::failB(lib::ErrorCodeB::UnsupportedRole, QStringLiteral("请使用读者角色的账号")));
+    if (!enabled)
+        return abort(lib::failB(lib::ErrorCodeB::AccountDisabled, QStringLiteral("请先启用该账号")));
+
+    QSqlQuery profiles(db);
+    profiles.prepare(QStringLiteral("SELECT id, user_id FROM readers WHERE id = ? OR user_id = ? ORDER BY id FOR UPDATE"));
+    profiles.addBindValue(readerId);
+    profiles.addBindValue(userId);
+    if (!profiles.exec()) return abort(dbError);
+    bool found = false;
+    bool linked = false;
+    while (profiles.next()) {
+        const qint64 profileId = profiles.value(0).toLongLong();
+        const QVariant linkedUserId = profiles.value(1);
+        found |= profileId == readerId;
+        linked |= profileId != readerId || !linkedUserId.isNull();
+    }
+    profiles.finish();
+    if (linked)
+        return abort(lib::failB(lib::ErrorCodeB::ReaderAccountAlreadyLinked, QStringLiteral("该账号或读者档案已有绑定")));
+    if (!found)
+        return abort(lib::failB(lib::ErrorCodeB::ReaderNotFound, QStringLiteral("读者不存在")));
+
+    QSqlQuery update(db);
+    update.prepare(QStringLiteral("UPDATE readers SET user_id = ? WHERE id = ? AND user_id IS NULL"));
+    update.addBindValue(userId);
+    update.addBindValue(readerId);
+    if (!update.exec() || update.numRowsAffected() != 1) return abort(dbError);
+    const auto log = OperationLogService().record(context, QStringLiteral("READER_LINK_ACCOUNT"),
+        QStringLiteral("reader"), QString::number(readerId), QStringLiteral("绑定读者账号 %1").arg(account));
+    if (!log.ok()) return abort(log);
+    if (!db.commit()) return abort(dbError);
+    return lib::Result::success(QStringLiteral("读者账号已绑定"));
 }
 
 lib::Result ReaderService::updateReader(
@@ -824,13 +885,16 @@ std::optional<ReaderDetail> ReaderService::getReader(
         "AND l.returned_at IS NOT NULL THEN 1 ELSE 0 END), "
         "SUM(CASE WHEN l.id IS NOT NULL "
         "AND l.returned_at IS NULL "
-        "AND l.due_at < CURRENT_TIMESTAMP "
-        "THEN 1 ELSE 0 END) "
+        "AND l.due_at < CURRENT_DATE "
+        "THEN 1 ELSE 0 END), COALESCE(u.username, ''), "
+        "(SELECT COUNT(*) FROM reservations rs WHERE rs.reader_id = r.id "
+        "AND rs.status IN ('waiting', 'ready_to_pick')) "
         "FROM readers r "
         "LEFT JOIN loans l ON l.reader_id = r.id "
+        "LEFT JOIN users u ON u.id = r.user_id "
         "WHERE r.id = ? "
         "GROUP BY r.id, r.reader_no, r.name, "
-        "r.phone, r.active"));
+        "r.phone, r.active, u.username"));
     query.addBindValue(readerId);
 
     if (!query.exec()) {
@@ -848,6 +912,7 @@ std::optional<ReaderDetail> ReaderService::getReader(
     }
 
     ReaderDetail detail;
+    detail.username = query.value(9).toString();
     detail.info.id = query.value(0).toInt();
     detail.info.readerNo = query.value(1).toString();
     detail.info.name = query.value(2).toString();
@@ -856,7 +921,8 @@ std::optional<ReaderDetail> ReaderService::getReader(
     detail.totalLoans = query.value(5).toInt();
     detail.info.activeLoans = query.value(6).toInt();
     detail.returnedLoans = query.value(7).toInt();
-    detail.overdueLoans = query.value(8).toInt();
+    detail.info.overdueLoans = query.value(8).toInt();
+    detail.info.activeReservations = query.value(10).toInt();
 
     if (error) {
         error->clear();
@@ -883,7 +949,10 @@ QVector<ReaderInfo> ReaderService::readers(
         "SELECT "
         "r.id, r.reader_no, r.name, "
         "COALESCE(r.phone, ''), "
-        "COUNT(l.id), r.active "
+        "COUNT(l.id), r.active, "
+        "SUM(CASE WHEN l.due_at < CURRENT_DATE THEN 1 ELSE 0 END), "
+        "(SELECT COUNT(*) FROM reservations rs WHERE rs.reader_id = r.id "
+        "AND rs.status IN ('waiting', 'ready_to_pick')) "
         "FROM readers r "
         "LEFT JOIN loans l "
         "ON l.reader_id = r.id "
@@ -955,6 +1024,8 @@ QVector<ReaderInfo> ReaderService::readers(
         reader.phone = query.value(3).toString();
         reader.activeLoans = query.value(4).toInt();
         reader.enabled = query.value(5).toInt() == 1;
+        reader.overdueLoans = query.value(6).toInt();
+        reader.activeReservations = query.value(7).toInt();
         result.append(reader);
     }
 

@@ -1,25 +1,40 @@
-QT += core gui widgets sql
+QT += core gui widgets sql svg core-private gui-private
 CONFIG += c++17
 TEMPLATE = app
 TARGET = LibraryManager
 INCLUDEPATH += $$PWD
 INCLUDEPATH += $$PWD/library-backend-a/src
 include(library-backend-b/backend-b.pri)
+INCLUDEPATH += $$PWD/library-backend-a/third_party/QXlsx
+SOURCES += $$files($$PWD/library-backend-a/third_party/QXlsx/*.cpp)
+HEADERS += $$files($$PWD/library-backend-a/third_party/QXlsx/*.h)
 SOURCES += app/main.cpp \
            app/mainwindow.cpp \
            app/mainwindow_books.cpp \
            app/mainwindow_readers.cpp \
+           app/mainwindow_reader_portal.cpp \
            app/mainwindow_circulation.cpp \
            app/mainwindow_reservations.cpp \
            app/mainwindow_reports.cpp \
            app/windowwidgets.cpp \
+           app/mainwindow_catalog_tools.cpp \
+           app/mainwindow_system.cpp \
+           app/mainwindow_loan_queries.cpp \
+           app/catalogsearch.cpp \
+           library-backend-a/src/services/AdvancedSearchService.cpp \
+           library-backend-a/src/services/CategoryService.cpp \
+           library-backend-a/src/services/ImportExportService.cpp \
+           library-backend-c/src/services/OverdueService.cpp \
            tests/service_smoke_test.cpp \
            library-backend-a/src/services/BookService.cpp \
+           library-backend-a/src/services/SearchService.cpp \
            library-backend-a/src/services/CopyService.cpp \
            library-backend-a/src/database/DatabaseManager.cpp \
            library-backend-c/src/services/BorrowService.cpp \
            library-backend-c/src/services/ReturnService.cpp \
            library-backend-c/src/services/RenewService.cpp \
+           library-backend-c/src/services/PersonalService.cpp \
+           library-backend-c/src/services/RecommendService.cpp \
            library-backend-c/src/services/ReservationService.cpp \
            common/database.cpp \
            books/demobookservice.cpp \

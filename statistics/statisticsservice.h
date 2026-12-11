@@ -14,6 +14,9 @@ struct DashboardStats
     int activeLoans = 0;
     int overdueLoans = 0;
     int readers = 0;
+    int dueToday = 0;
+    int pendingReservations = 0;
+    int totalLoans = 0;
 };
 
 struct LoanHistoryInfo

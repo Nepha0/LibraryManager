@@ -21,8 +21,10 @@ inline lib::OperatorContext operatorContext(const UserSession &session)
 inline lib::EligibilityFn readerEligibility(const UserSession &session)
 {
     return [session](qint64 readerId) {
-        const lib::Result result = ReaderService().checkReaderEligibility(
-            session.operatorContext(), readerId);
+        const ReaderService readers;
+        const lib::Result result = session.isReader()
+            ? readers.checkReaderEligibility(readerId)
+            : readers.checkReaderEligibility(session.operatorContext(), readerId);
         if (!result.ok()) {
             return lib::EligibilityResult{false, true, {result.message}};
         }

@@ -10,8 +10,8 @@ GitHub 新建私有仓库 LibraryManager，若已有本地提交，不勾选自�
 若助手已建立并推送仓库，跳过新建及重复初始化步骤，只检查 `git remote -v`。
 
 ```powershell
-cd 'E:\shixun\QT大作业\LibraryManager'
-git remote add origin https://github.com/ZZ8Z9/LibraryManager.git
+cd <你的本地项目路径>\LibraryManager
+git remote add origin https://github.com/Nepha0/LibraryManager.git
 git push -u origin main
 ```
 
@@ -24,7 +24,7 @@ git push -u origin main
 在自己的电脑选择一个存放工程的目录，然后克隆；不要先新建另一个 Qt 工程。
 
 ```powershell
-git clone https://github.com/ZZ8Z9/LibraryManager.git
+git clone https://github.com/Nepha0/LibraryManager.git
 cd LibraryManager
 git config user.name "你的姓名或 GitHub 昵称"
 git config user.email "GitHub 已验证邮箱或 GitHub 提供的 noreply 邮箱"

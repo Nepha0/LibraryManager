@@ -1,5 +1,21 @@
 <RCC>
     <qresource prefix="/">
         <file alias="styles/app.qss">styles/app.qss</file>
+        <file alias="icons/nav-dashboard.svg">icons/nav-dashboard.svg</file>
+        <file alias="icons/nav-books.svg">icons/nav-books.svg</file>
+        <file alias="icons/nav-catalog-tools.svg">icons/nav-catalog-tools.svg</file>
+        <file alias="icons/nav-loan-queries.svg">icons/nav-loan-queries.svg</file>
+        <file alias="icons/nav-circulation.svg">icons/nav-circulation.svg</file>
+        <file alias="icons/nav-readers.svg">icons/nav-readers.svg</file>
+        <file alias="icons/nav-reports.svg">icons/nav-reports.svg</file>
+        <file alias="icons/nav-reservations.svg">icons/nav-reservations.svg</file>
+        <file alias="icons/nav-system.svg">icons/nav-system.svg</file>
+        <file alias="icons/nav-profile.svg">icons/nav-profile.svg</file>
+        <file alias="icons/nav-current-loans.svg">icons/nav-current-loans.svg</file>
+        <file alias="icons/nav-loan-history.svg">icons/nav-loan-history.svg</file>
+        <file alias="icons/nav-reader-reservations.svg">icons/nav-reader-reservations.svg</file>
+        <file alias="icons/nav-overdue.svg">icons/nav-overdue.svg</file>
+        <file alias="icons/nav-recommend.svg">icons/nav-recommend.svg</file>
+        <file alias="icons/nav-search.svg">icons/nav-search.svg</file>
     </qresource>
 </RCC>
