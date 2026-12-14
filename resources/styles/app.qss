@@ -93,62 +93,58 @@ QComboBox::drop-down {
 QPushButton {
     min-height: 36px;
     padding: 0 16px;
-    border: 1px solid #E0E0E0;
+    border: 0;
     border-radius: 8px;
-    background: #FAFAFC;
-    color: #333333;
+    background: #EAEAEF;
+    color: #1D1D1F;
     font-weight: 600;
 }
 
 QPushButton:hover {
-    background: #F5F5F7;
-    border-color: #CCCCCC;
+    background: #DFDFE6;
 }
 
 QPushButton:pressed {
-    background: #EBEBF0;
+    background: #D2D2DA;
 }
 
 QPushButton[role="primary"] {
     color: #FFFFFF;
     background: #0066CC;
-    border-color: #0066CC;
+    border: 0;
     border-radius: 18px;
     padding: 0 22px;
 }
 
 QPushButton[role="primary"]:hover {
     background: #0071E3;
-    border-color: #0071E3;
 }
 
 QPushButton[role="primary"]:pressed {
     background: #0055B3;
-    border-color: #0055B3;
 }
 
 QPushButton[role="secondary"] {
     color: #0066CC;
-    background: #FFFFFF;
-    border: 1px solid #0066CC;
+    background: #E8F2FC;
+    border: 0;
     border-radius: 18px;
     padding: 0 20px;
 }
 
 QPushButton[role="secondary"]:hover {
-    background: #F0F6FC;
+    background: #D6E8FA;
 }
 
 QPushButton[role="danger"] {
-    color: #C93B3B;
-    background: #FFFFFF;
-    border: 1px solid #E8C5C5;
+    color: #991B1B;
+    background: #FEE2E2;
+    border: 0;
     border-radius: 8px;
 }
 
 QPushButton[role="danger"]:hover {
-    background: #FDF2F2;
-    border-color: #D99B9B;
+    background: #FECACA;
 }
 
 QFrame#sidebar {
@@ -264,13 +260,47 @@ QHeaderView::section {
     background: #F5F5F7;
     color: #333333;
     border: 0;
+    border-right: 1px solid #EBEBF0;
     border-bottom: 1px solid #E0E0E0;
     padding: 10px 8px;
     font-weight: 600;
 }
 
+QHeaderView::section:last {
+    border-right: 0;
+}
+
+QHeaderView::section:hover {
+    background: #ECECF1;
+}
+
 QTableWidget::item {
     padding: 8px;
+}
+
+QTableWidget QScrollBar:horizontal {
+    height: 10px;
+    background: transparent;
+    margin: 0 4px 2px 4px;
+}
+
+QTableWidget QScrollBar::handle:horizontal {
+    background: #D2D2D7;
+    border-radius: 4px;
+    min-width: 36px;
+}
+
+QTableWidget QScrollBar::handle:horizontal:hover {
+    background: #B0B0B8;
+}
+
+QTableWidget QScrollBar::add-line:horizontal,
+QTableWidget QScrollBar::sub-line:horizontal,
+QTableWidget QScrollBar::add-page:horizontal,
+QTableWidget QScrollBar::sub-page:horizontal {
+    background: transparent;
+    border: 0;
+    width: 0;
 }
 
 QStatusBar {

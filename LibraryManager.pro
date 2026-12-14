@@ -50,3 +50,4 @@ HEADERS += app/mainwindow.h \
            circulation/circulationservice.h \
            statistics/statisticsservice.h
 RESOURCES += resources/resources.qrc
+RC_FILE = resources/app.rc

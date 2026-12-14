@@ -14,7 +14,6 @@
 
 #include <QFormLayout>
 #include <QFrame>
-#include <QHeaderView>
 #include <QListWidget>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -51,10 +50,7 @@ QLabel *emptyState(const QString &text)
 
 QTableWidget *readerTable(const QStringList &headers)
 {
-    auto *table = makeTable(headers);
-    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    table->horizontalHeader()->setSectionResizeMode(headers.size() - 1, QHeaderView::ResizeToContents);
-    return table;
+    return makeTable(headers);
 }
 
 void fillTable(QTableWidget *table, const QVariantList &rows, const QStringList &fields,
@@ -110,14 +106,72 @@ PageShell *MainWindow::buildReaderPortal(const QVariantMap &overview)
     connect(refresh, &QPushButton::clicked, this, &MainWindow::refreshReaderPortal);
     connect(page->logout, &QPushButton::clicked, this, &MainWindow::handleLogout);
 
-    auto *profilePage = makePanel();
-    auto *form = new QFormLayout(profilePage);
-    form->setContentsMargins(24, 24, 24, 24);
-    form->setVerticalSpacing(16);
-    addFormRow(form, QStringLiteral("姓名"), plainLabel(fieldText(profile, QStringLiteral("name"))));
+    auto *profilePage = new QWidget;
+    auto *profileLayout = new QVBoxLayout(profilePage);
+    profileLayout->setContentsMargins(0, 0, 0, 0);
+    profileLayout->setSpacing(16);
+
+    auto *heroCard = makePanel();
+    auto *heroLayout = new QHBoxLayout(heroCard);
+    heroLayout->setContentsMargins(24, 22, 24, 22);
+    heroLayout->setSpacing(18);
+
+    const QString readerName = fieldText(profile, QStringLiteral("name"));
+    auto *avatar = new QLabel(readerName.isEmpty() ? QStringLiteral("读") : readerName.left(1));
+    avatar->setFixedSize(56, 56);
+    avatar->setAlignment(Qt::AlignCenter);
+    avatar->setStyleSheet(QStringLiteral(
+        "background: #0066CC; color: #FFFFFF; font-size: 22px; font-weight: 600; border-radius: 28px;"));
+
+    auto *heroInfo = new QVBoxLayout;
+    heroInfo->setSpacing(4);
+    auto *nameLabel = plainLabel(readerName, QStringLiteral("sectionTitle"));
+    auto *subLabel = plainLabel(
+        QStringLiteral("读者证号：%1  ·  状态：%2")
+            .arg(fieldText(profile, QStringLiteral("reader_no")),
+                 fieldText(profile, QStringLiteral("status"))),
+        QStringLiteral("mutedText"));
+    heroInfo->addWidget(nameLabel);
+    heroInfo->addWidget(subLabel);
+
+    heroLayout->addWidget(avatar);
+    heroLayout->addLayout(heroInfo, 1);
+    profileLayout->addWidget(heroCard);
+
+    const int currentCount = overview.value(QStringLiteral("current_loans")).toList().size();
+    const int historyCount = overview.value(QStringLiteral("loan_history")).toList().size();
+    const int reserveCount = overview.value(QStringLiteral("reservations")).toList().size();
+
+    auto *metricsRow = new QHBoxLayout;
+    metricsRow->setSpacing(12);
+    QLabel *currVal = nullptr;
+    QLabel *histVal = nullptr;
+    QLabel *resVal = nullptr;
+    metricsRow->addWidget(makeMetric(QStringLiteral("当前借阅"), &currVal, QStringLiteral("blue")));
+    metricsRow->addWidget(makeMetric(QStringLiteral("借阅历史"), &histVal, QStringLiteral("green")));
+    metricsRow->addWidget(makeMetric(QStringLiteral("当前预约"), &resVal, QStringLiteral("orange")));
+    currVal->setText(QString::number(currentCount));
+    histVal->setText(QString::number(historyCount));
+    resVal->setText(QString::number(reserveCount));
+    profileLayout->addLayout(metricsRow);
+
+    auto *detailPanel = makePanel();
+    auto *detailLayout = new QVBoxLayout(detailPanel);
+    detailLayout->setContentsMargins(24, 20, 24, 20);
+    detailLayout->setSpacing(12);
+    detailLayout->addWidget(makeLabel(QStringLiteral("基本资料"), QStringLiteral("panelTitle")));
+
+    auto *form = new QFormLayout;
+    form->setContentsMargins(0, 4, 0, 0);
+    form->setHorizontalSpacing(28);
+    form->setVerticalSpacing(14);
+    addFormRow(form, QStringLiteral("姓名"), plainLabel(readerName));
     addFormRow(form, QStringLiteral("读者证号"), plainLabel(fieldText(profile, QStringLiteral("reader_no"))));
     addFormRow(form, QStringLiteral("联系方式"), plainLabel(fieldText(profile, QStringLiteral("phone"))));
-    addFormRow(form, QStringLiteral("状态"), plainLabel(fieldText(profile, QStringLiteral("status"))));
+    addFormRow(form, QStringLiteral("账号状态"), plainLabel(fieldText(profile, QStringLiteral("status"))));
+    detailLayout->addLayout(form);
+    profileLayout->addWidget(detailPanel);
+    profileLayout->addStretch();
     addFormRow(form, QStringLiteral("登记日期"), plainLabel(fieldText(profile, QStringLiteral("registered_at")).left(10)));
     page->addPage(QStringLiteral("个人资料"), QStringLiteral(":/icons/nav-profile.svg"), profilePage);
 
@@ -134,7 +188,6 @@ PageShell *MainWindow::buildReaderPortal(const QVariantMap &overview)
     auto *table = readerTable({QStringLiteral("书名"), QStringLiteral("册号"), QStringLiteral("借出日期"),
                                QStringLiteral("应还日期"), QStringLiteral("已续借次数"), QStringLiteral("续借提示")});
     table->setObjectName(QStringLiteral("readerActiveLoans"));
-    table->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Stretch);
     fillTable(table, active, {QStringLiteral("title"), QStringLiteral("barcode"),
                              QStringLiteral("borrowed_at"), QStringLiteral("due_at"),
                              QStringLiteral("renew_count")}, QStringLiteral("loan_id"));
