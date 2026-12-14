@@ -1,3 +1,4 @@
+#include "folio.h"
 #include "mainwindow.h"
 #include "backendintegration.h"
 #include "windowwidgets.h"
@@ -14,7 +15,6 @@
 
 #include <QFormLayout>
 #include <QFrame>
-#include <QHeaderView>
 #include <QListWidget>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -45,16 +45,14 @@ QLabel *plainLabel(const QString &text, const QString &style = {})
 QLabel *emptyState(const QString &text)
 {
     auto *label = plainLabel(text, QStringLiteral("mutedText"));
+    label->setObjectName(QStringLiteral("emptyRecord"));
     label->setAlignment(Qt::AlignCenter);
     return label;
 }
 
 QTableWidget *readerTable(const QStringList &headers)
 {
-    auto *table = makeTable(headers);
-    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    table->horizontalHeader()->setSectionResizeMode(headers.size() - 1, QHeaderView::ResizeToContents);
-    return table;
+    return makeTable(headers);
 }
 
 void fillTable(QTableWidget *table, const QVariantList &rows, const QStringList &fields,
@@ -81,7 +79,31 @@ QWidget *recordTab(const QVariantList &rows, const QString &emptyText,
     }
     auto *table = readerTable(headers);
     fillTable(table, rows, fields);
-    return table;
+    auto *panel = makePanel();
+    auto *layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(20,18,20,18);
+    auto *filter = new QLineEdit;
+    filter->setPlaceholderText(QStringLiteral("在记录中查找书名或册号"));
+    filter->setClearButtonEnabled(true);
+    auto *count = makeLabel(QStringLiteral("共 %1 条").arg(rows.size()),QStringLiteral("mutedText"));
+    auto *header = new QHBoxLayout;
+    header->addWidget(filter,1);
+    header->addWidget(count);
+    layout->addLayout(header);
+    layout->addWidget(table,1);
+    QObject::connect(filter,&QLineEdit::textChanged,table,[table,count](const QString &term){
+        int matches=0;
+        for(int i=0;i<table->rowCount();++i) {
+            bool match=false;
+            for(int j=0;j<2;++j)
+                if(auto *item=table->item(i,j))
+                    match |= item->text().contains(term.trimmed(),Qt::CaseInsensitive);
+            table->setRowHidden(i,!match);
+            if(match) ++matches;
+        }
+        count->setText(QStringLiteral("共 %1 条").arg(matches));
+    });
+    return panel;
 }
 
 QStringList bookFields()
@@ -103,6 +125,7 @@ PageShell *MainWindow::buildReaderPortal(const QVariantMap &overview)
     auto *page = new PageShell(QStringLiteral("读者个人中心"));
     const auto profile = overview.value(QStringLiteral("profile")).toMap();
     const qint64 readerId = profile.value(QStringLiteral("reader_id")).toLongLong();
+
     page->identity->setText(QStringLiteral("%1  ·  读者证号 %2")
         .arg(fieldText(profile, QStringLiteral("name")), fieldText(profile, QStringLiteral("reader_no"))));
     auto *refresh = new QPushButton(QStringLiteral("刷新个人中心"));
@@ -110,14 +133,90 @@ PageShell *MainWindow::buildReaderPortal(const QVariantMap &overview)
     connect(refresh, &QPushButton::clicked, this, &MainWindow::refreshReaderPortal);
     connect(page->logout, &QPushButton::clicked, this, &MainWindow::handleLogout);
 
-    auto *profilePage = makePanel();
-    auto *form = new QFormLayout(profilePage);
-    form->setContentsMargins(24, 24, 24, 24);
-    form->setVerticalSpacing(16);
-    addFormRow(form, QStringLiteral("姓名"), plainLabel(fieldText(profile, QStringLiteral("name"))));
+    auto *profilePage = new QWidget;
+    auto *profileLayout = new QVBoxLayout(profilePage);
+    profileLayout->setContentsMargins(0, 0, 0, 0);
+    profileLayout->setSpacing(16);
+
+    auto *heroCard = new FolioLandscape;
+    heroCard->setObjectName(QStringLiteral("readerCard"));
+    auto *heroLayout = new QHBoxLayout(heroCard);
+    heroLayout->setContentsMargins(24, 22, 24, 22);
+    heroLayout->setSpacing(18);
+
+    const QString readerName = fieldText(profile, QStringLiteral("name"));
+    auto *avatar = new QLabel(readerName.isEmpty() ? QStringLiteral("读") : readerName.left(1));
+    avatar->setFixedSize(56, 56);
+    avatar->setAlignment(Qt::AlignCenter);
+    avatar->setStyleSheet(QStringLiteral(
+        "background: #F7CB99; color: #1C2B49; font-size: 22px; font-weight: 600; border-radius: 28px;"));
+
+    auto *heroInfo = new QVBoxLayout;
+    heroInfo->setSpacing(4);
+    auto *nameLabel = plainLabel(readerName, QStringLiteral("sectionTitle"));
+    auto *subLabel = plainLabel(
+        QStringLiteral("读者证号：%1  ·  状态：%2")
+            .arg(fieldText(profile, QStringLiteral("reader_no")),
+                 fieldText(profile, QStringLiteral("status"))),
+        QStringLiteral("mutedText"));
+    heroInfo->addWidget(nameLabel);
+    heroInfo->addWidget(subLabel);
+
+    heroLayout->addWidget(avatar);
+    heroLayout->addLayout(heroInfo, 1);
+    profileLayout->addWidget(heroCard);
+
+    const int currentCount = overview.value(QStringLiteral("current_loans")).toList().size();
+    const int historyCount = overview.value(QStringLiteral("loan_history")).toList().size();
+    const int reserveCount = overview.value(QStringLiteral("reservations")).toList().size();
+
+    auto *metricsRow = new QHBoxLayout;
+    metricsRow->setSpacing(12);
+    QLabel *currVal = nullptr;
+    QLabel *histVal = nullptr;
+    QLabel *resVal = nullptr;
+    metricsRow->addWidget(makeMetric(QStringLiteral("当前借阅"), &currVal, QStringLiteral("blue")));
+    metricsRow->addWidget(makeMetric(QStringLiteral("借阅历史"), &histVal, QStringLiteral("green")));
+    metricsRow->addWidget(makeMetric(QStringLiteral("当前预约"), &resVal, QStringLiteral("orange")));
+    currVal->setText(QString::number(currentCount));
+    histVal->setText(QString::number(historyCount));
+    resVal->setText(QString::number(reserveCount));
+    profileLayout->addLayout(metricsRow);
+
+    auto *detailPanel = makePanel();
+    auto *detailLayout = new QVBoxLayout(detailPanel);
+    detailLayout->setContentsMargins(24, 20, 24, 20);
+    detailLayout->setSpacing(12);
+    detailLayout->addWidget(makeLabel(QStringLiteral("基本资料"), QStringLiteral("panelTitle")));
+
+    auto *form = new QFormLayout;
+    form->setContentsMargins(0, 4, 0, 0);
+    form->setHorizontalSpacing(28);
+    form->setVerticalSpacing(14);
+    addFormRow(form, QStringLiteral("姓名"), plainLabel(readerName));
     addFormRow(form, QStringLiteral("读者证号"), plainLabel(fieldText(profile, QStringLiteral("reader_no"))));
     addFormRow(form, QStringLiteral("联系方式"), plainLabel(fieldText(profile, QStringLiteral("phone"))));
-    addFormRow(form, QStringLiteral("状态"), plainLabel(fieldText(profile, QStringLiteral("status"))));
+    addFormRow(form, QStringLiteral("账号状态"), plainLabel(fieldText(profile, QStringLiteral("status"))));
+    detailLayout->addLayout(form);
+    profileLayout->addWidget(detailPanel);
+    auto *findBook = makePrimaryButton(QStringLiteral("检索馆藏    →"));
+    connect(findBook, &QPushButton::clicked, page, [page] {
+        page->navigation->setCurrentRow(page->pages->count() - 1);
+        if (auto *edit = page->findChild<QLineEdit *>(QStringLiteral("readerSearchKeyword")))
+            edit->setFocus();
+    });
+    auto *links = new QHBoxLayout;
+    for (const auto &name : {QStringLiteral("当前借阅"),QStringLiteral("预约记录"),QStringLiteral("图书推荐")}) {
+        auto *link = new QPushButton(name);
+        connect(link,&QPushButton::clicked,page,[page,name] {
+            const auto matches=page->navigation->findItems(name,Qt::MatchExactly);
+            if(!matches.isEmpty()) page->navigation->setCurrentItem(matches.first());
+        });
+        links->addWidget(link);
+    }
+    links->addWidget(findBook);
+    profileLayout->addLayout(links);
+    profileLayout->addStretch();
     addFormRow(form, QStringLiteral("登记日期"), plainLabel(fieldText(profile, QStringLiteral("registered_at")).left(10)));
     page->addPage(QStringLiteral("个人资料"), QStringLiteral(":/icons/nav-profile.svg"), profilePage);
 
@@ -134,7 +233,6 @@ PageShell *MainWindow::buildReaderPortal(const QVariantMap &overview)
     auto *table = readerTable({QStringLiteral("书名"), QStringLiteral("册号"), QStringLiteral("借出日期"),
                                QStringLiteral("应还日期"), QStringLiteral("已续借次数"), QStringLiteral("续借提示")});
     table->setObjectName(QStringLiteral("readerActiveLoans"));
-    table->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Stretch);
     fillTable(table, active, {QStringLiteral("title"), QStringLiteral("barcode"),
                              QStringLiteral("borrowed_at"), QStringLiteral("due_at"),
                              QStringLiteral("renew_count")}, QStringLiteral("loan_id"));
@@ -188,6 +286,7 @@ PageShell *MainWindow::buildReaderPortal(const QVariantMap &overview)
     auto *reservations = new ServiceWidgets::ListPage(QStringLiteral("我的预约"), {
         {"书名", "title"}, {"排队号", "queue_no"}, {"状态", "status_text"},
         {"申请时间", "requested_at"}, {"取书截止时间", "pickup_deadline"}});
+    reservations->filters->addStretch();
     reservations->bind([this](int pageNumber) {
         lib::ReservationService service(Database::connection(), nullptr);
         return service.listReservations(operatorContext(), {}, pageNumber, ServiceWidgets::ListPage::pageSize);
@@ -225,6 +324,8 @@ PageShell *MainWindow::buildReaderPortal(const QVariantMap &overview)
     catalogLayout->setContentsMargins(20, 18, 20, 18);
     auto *searchControls = new QHBoxLayout;
     auto *keyword = new QLineEdit;
+    keyword->setClearButtonEnabled(true);
+    keyword->setMinimumHeight(46);
     keyword->setObjectName(QStringLiteral("readerSearchKeyword"));
     keyword->setPlaceholderText(QStringLiteral("输入书名、作者或 ISBN"));
     auto *searchButton = makePrimaryButton(QStringLiteral("检索"));
@@ -243,10 +344,11 @@ PageShell *MainWindow::buildReaderPortal(const QVariantMap &overview)
     catalogActions->addWidget(reserve);
     catalogActions->addStretch();
     catalogLayout->addLayout(searchControls);
-    catalogLayout->addLayout(catalogActions);
+
     auto *results = bookTable();
     results->setObjectName(QStringLiteral("readerSearchResults"));
     catalogLayout->addWidget(results, 1);
+    catalogLayout->addLayout(catalogActions);
     auto *pager = new QHBoxLayout;
     auto *searchStatus = plainLabel(QString(), QStringLiteral("mutedText"));
     auto *previous = new QPushButton(QStringLiteral("上一页"));
@@ -311,12 +413,29 @@ PageShell *MainWindow::buildReaderPortal(const QVariantMap &overview)
     auto *recommendLayout = new QVBoxLayout(recommendations);
     recommendLayout->setContentsMargins(20, 18, 20, 18);
     auto *goToSearch = new QPushButton(QStringLiteral("去检索图书"));
-    recommendLayout->addWidget(goToSearch, 0, Qt::AlignLeft);
+    auto *shelfHeader = new QHBoxLayout;
+    shelfHeader->addWidget(makeLabel(QStringLiteral("为你选书"),QStringLiteral("panelTitle")));
+    shelfHeader->addStretch();
+    shelfHeader->addWidget(goToSearch);
+    recommendLayout->addLayout(shelfHeader);
     lib::RecommendService recommend(Database::connection());
     const auto recommended = recommend.recommend(operatorContext(), readerId);
     if (recommended.ok() && !recommended.list.isEmpty()) {
         auto *table = bookTable();
         fillTable(table, recommended.list, bookFields(), QStringLiteral("book_id"));
+        auto *shelf = new QHBoxLayout;
+        for(int i=0; i<qMin(3, table->rowCount()); ++i) {
+            const auto title=table->item(i,0)->text();
+            auto *tile=new QPushButton;
+            tile->setObjectName(QStringLiteral("bookTile"));
+            tile->setProperty("odd",i%2!=0);
+            tile->setToolTip(title.toHtmlEscaped());
+            tile->setText(QStringLiteral("0%1    /    %2\n\n%3").arg(i+1)
+                .arg(table->item(i,3)->text().left(9),tile->fontMetrics().elidedText(title,Qt::ElideRight,175)));
+            connect(tile,&QPushButton::clicked,page,[openBook,table,i]{openBook(table,i);});
+            shelf->addWidget(tile,1);
+        }
+        recommendLayout->addLayout(shelf);
         recommendLayout->addWidget(table, 1);
         connect(table, &QTableWidget::cellDoubleClicked, page, [openBook, table](int row, int) { openBook(table, row); });
     } else {
@@ -330,7 +449,7 @@ PageShell *MainWindow::buildReaderPortal(const QVariantMap &overview)
         page->navigation->setCurrentRow(catalogIndex);
         keyword->setFocus();
     });
-    page->navigation->setCurrentRow(1);
+    page->navigation->setCurrentRow(0);
     return page;
 }
 

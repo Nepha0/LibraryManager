@@ -1,3 +1,4 @@
+#include <QGridLayout>
 #include "mainwindow.h"
 #include "windowwidgets.h"
 #include "servicewidgets.h"
@@ -41,7 +42,7 @@ QWidget *MainWindow::buildCirculationPage()
         QStringLiteral("借阅期限和上限以系统参数为准"),
         QStringLiteral("mutedText")));
     borrowLayout->addLayout(borrowTitle);
-    auto *borrowRow = new QHBoxLayout;
+    auto *borrowRow = new QGridLayout;
     m_borrowReaderNo = new QLineEdit;
     m_borrowReaderNo->setPlaceholderText(QStringLiteral("读者编号，例如 R001"));
     m_borrowCopy = new QComboBox;
@@ -50,11 +51,14 @@ QWidget *MainWindow::buildCirculationPage()
     m_borrowCopy->lineEdit()->setPlaceholderText(QStringLiteral("选择副本或输入条码"));
     m_borrowCopy->setMinimumWidth(290);
     auto *borrowButton = makePrimaryButton(QStringLiteral("确认借出"));
-    borrowRow->addWidget(m_borrowReaderNo, 2);
-    borrowRow->addWidget(m_borrowCopy, 4);
+    borrowRow->addWidget(makeLabel(QStringLiteral("01   读者证号"), QStringLiteral("fieldLabel")),0,0);
+    borrowRow->addWidget(makeLabel(QStringLiteral("02   馆藏副本"), QStringLiteral("fieldLabel")),0,1);
+    borrowRow->addWidget(m_borrowReaderNo, 1,0);
+    borrowRow->addWidget(m_borrowCopy, 1,1);
+    borrowRow->setColumnStretch(1, 1);
     auto *preview = new QPushButton(QStringLiteral("核对读者与副本"));
-    borrowRow->addWidget(preview);
-    borrowRow->addWidget(borrowButton);
+    borrowRow->addWidget(preview,1,2);
+    borrowRow->addWidget(borrowButton,1,3);
     auto *previewLabel = makeLabel({}, QStringLiteral("mutedText"));
     previewLabel->setTextFormat(Qt::PlainText);
     previewLabel->setWordWrap(true);

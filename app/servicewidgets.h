@@ -57,13 +57,14 @@ public:
         layout->addWidget(makeLabel(title, QStringLiteral("panelTitle")));
         filters = new QHBoxLayout;
         actions = new QHBoxLayout;
+        layout->setSpacing(12);
         layout->addLayout(filters);
-        layout->addLayout(actions);
         QStringList headers;
         for (const auto &column : m_columns)
             headers.append(column.first);
         table = makeTable(headers);
         layout->addWidget(table, 1);
+        layout->addLayout(actions);
         auto *pager = new QHBoxLayout;
         state = makeLabel({}, QStringLiteral("mutedText"));
         state->setTextFormat(Qt::PlainText);
@@ -163,10 +164,16 @@ public:
         setWindowTitle(title);
         setMinimumWidth(420);
         auto *page = new QVBoxLayout(this);
+        page->setContentsMargins(22,22,22,22);
+        page->setSpacing(16);
+        page->addWidget(makeLabel(title, QStringLiteral("panelTitle")));
         auto *body = addScrollableBody(page);
         auto *panel = makePanel();
         body->addWidget(panel);
         layout = new QFormLayout(panel);
+        layout->setContentsMargins(20,20,20,20);
+        layout->setVerticalSpacing(14);
+        layout->setRowWrapPolicy(QFormLayout::WrapLongRows);
         message = makeLabel({}, QStringLiteral("mutedText"));
         message->setTextFormat(Qt::PlainText);
         message->setWordWrap(true);
@@ -175,6 +182,7 @@ public:
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel | QDialogButtonBox::Save);
         buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
         buttons->button(QDialogButtonBox::Save)->setText(QStringLiteral("保存"));
+        buttons->button(QDialogButtonBox::Save)->setProperty("role","primary");
         page->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
         connect(buttons, &QDialogButtonBox::accepted, this, [this] {

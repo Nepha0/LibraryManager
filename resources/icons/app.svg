@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+ <defs>
+  <linearGradient id="night" x2="0.35" y2="1"><stop stop-color="#324f7c"/><stop offset="1" stop-color="#101d37"/></linearGradient>
+  <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffc37e"/><stop offset="1" stop-color="#f05c41"/></linearGradient>
+ </defs>
+ <rect x="4" y="4" width="248" height="248" rx="56" fill="url(#night)"/>
+ <circle cx="128" cy="100" r="47" fill="url(#sun)"/>
+ <path d="M65 49Q66 64 80 65Q66 66 65 81Q64 66 50 65Q64 64 65 49M190 38Q191 48 201 49Q191 50 190 60Q189 50 179 49Q189 48 190 38" fill="#fff0cb"/>
+ <path d="M30 114Q85 110 128 142Q171 110 226 114V191Q171 191 128 215Q85 191 30 191Z" fill="#7da7e3"/>
+ <path d="M41 91Q90 90 128 125Q166 90 215 91V182Q163 182 128 210Q93 182 41 182Z" fill="#192b4b"/>
+ <path d="M49 99Q89 100 124 132V197Q89 173 49 173Z" fill="#fff6df"/>
+ <path d="M207 99Q167 100 132 132V197Q167 173 207 173Z" fill="#ffdfaf"/>
+ <path d="M171 107Q180 103 189 102V148L180 142L171 152Z" fill="#ee704d"/>
+</svg>

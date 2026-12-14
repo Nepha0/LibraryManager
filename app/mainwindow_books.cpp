@@ -24,7 +24,7 @@ using namespace WindowWidgets;
 QWidget *MainWindow::buildBooksPage()
 {
     auto *page = new QWidget;
-    auto *layout = new QVBoxLayout(page);
+    auto *layout = new QHBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(14);
 
@@ -33,10 +33,9 @@ QWidget *MainWindow::buildBooksPage()
     formLayout->setContentsMargins(20, 18, 20, 18);
     formLayout->addWidget(makeLabel(QStringLiteral("新增馆藏"),
                                     QStringLiteral("panelTitle")));
-    formLayout->addWidget(makeLabel(
-        QStringLiteral("同时生成实体册，新书可直接进入借阅流程。"),
-        QStringLiteral("mutedText")));
-
+    auto *hint = makeLabel(QStringLiteral("录入书目时同步生成实体册。"),QStringLiteral("mutedText"));
+    hint->setWordWrap(true);
+    formLayout->addWidget(hint);
     auto *grid = new QGridLayout;
     grid->setHorizontalSpacing(10);
     grid->setVerticalSpacing(8);
@@ -51,28 +50,20 @@ QWidget *MainWindow::buildBooksPage()
     m_bookCopyCount->setRange(1, 50);
     m_bookCopyCount->setSuffix(QStringLiteral(" 册"));
     auto *addButton = makePrimaryButton(QStringLiteral("保存并入藏"));
-    grid->addWidget(makeLabel(QStringLiteral("书名"),
-                              QStringLiteral("fieldLabel")), 0, 0);
-    grid->addWidget(makeLabel(QStringLiteral("作者"),
-                              QStringLiteral("fieldLabel")), 0, 2);
-    grid->addWidget(makeLabel(QStringLiteral("ISBN"),
-                              QStringLiteral("fieldLabel")), 0, 4);
-    grid->addWidget(m_bookTitle, 1, 0, 1, 2);
-    grid->addWidget(m_bookAuthor, 1, 2, 1, 2);
-    grid->addWidget(m_bookIsbn, 1, 4, 1, 2);
-    grid->addWidget(makeLabel(QStringLiteral("分类"),
-                              QStringLiteral("fieldLabel")), 2, 0);
-    grid->addWidget(makeLabel(QStringLiteral("复本数"),
-                              QStringLiteral("fieldLabel")), 2, 2);
-    grid->addWidget(m_bookCategory, 3, 0, 1, 2);
-    grid->addWidget(m_bookCopyCount, 3, 2);
-    grid->addWidget(addButton, 3, 4, 1, 2);
-    grid->setColumnStretch(0, 2);
-    grid->setColumnStretch(2, 2);
-    grid->setColumnStretch(4, 2);
+    int row = 0;
+    auto field = [&](const QString &name, QWidget *widget) {
+        grid->addWidget(makeLabel(name, QStringLiteral("fieldLabel")), row++, 0);
+        grid->addWidget(widget, row++, 0);
+    };
+    field(QStringLiteral("书名"), m_bookTitle);
+    field(QStringLiteral("作者"), m_bookAuthor);
+    field(QStringLiteral("ISBN"), m_bookIsbn);
+    field(QStringLiteral("分类"), m_bookCategory);
+    field(QStringLiteral("复本数"), m_bookCopyCount);
+    grid->addWidget(addButton,row,0);
+    formPanel->setFixedWidth(246);
     formLayout->addLayout(grid);
-    layout->addWidget(formPanel);
-
+    formLayout->addStretch();
     auto *catalogPanel = makePanel();
     auto *catalogLayout = new QVBoxLayout(catalogPanel);
     catalogLayout->setContentsMargins(20, 18, 20, 18);
@@ -87,14 +78,20 @@ QWidget *MainWindow::buildBooksPage()
     auto *searchButton = new QPushButton(QStringLiteral("查询"));
     auto *reserveButton = new QPushButton(QStringLiteral("预约所选图书"));
     catalogHeader->addWidget(searchButton);
-    catalogHeader->addWidget(reserveButton);
+    searchButton->setProperty("role","primary");
+    m_bookSearch->setClearButtonEnabled(true);
     auto *tools = new QHBoxLayout;
     auto *advanced = new QPushButton(QStringLiteral("高级检索"));
     auto *detail = new QPushButton(QStringLiteral("查看详情"));
     auto *edit = new QPushButton(QStringLiteral("编辑图书"));
     auto *off = new QPushButton(QStringLiteral("下架图书"));
     auto *remove = new QPushButton(QStringLiteral("删除图书"));
-    for (auto *button : {advanced, detail, edit, off, remove}) tools->addWidget(button);
+    tools->addWidget(advanced);
+    auto *manage = new QHBoxLayout;
+    remove->setProperty("role","danger");
+    for (auto *button : {detail, edit, off, remove}) manage->addWidget(button);
+    manage->addStretch();
+    manage->addWidget(reserveButton);
     tools->addStretch();
     m_catalogCategoryFilter = new QComboBox;
     tools->addWidget(m_catalogCategoryFilter);
@@ -113,7 +110,8 @@ QWidget *MainWindow::buildBooksPage()
         QStringLiteral("ISBN"), QStringLiteral("分类"),
         QStringLiteral("馆藏"), QStringLiteral("可借"), QStringLiteral("状态")
     });
-    catalogLayout->addWidget(m_booksTable);
+    catalogLayout->addWidget(m_booksTable,1);
+    catalogLayout->addLayout(manage);
     auto *pager = new QHBoxLayout;
     m_catalogPageLabel = makeLabel({}, QStringLiteral("mutedText"));
     m_catalogPrevious = new QPushButton(QStringLiteral("上一页"));
@@ -123,6 +121,7 @@ QWidget *MainWindow::buildBooksPage()
     pager->addWidget(m_catalogNext);
     catalogLayout->addLayout(pager);
     layout->addWidget(catalogPanel, 1);
+    layout->addWidget(formPanel);
 
     connect(addButton, &QPushButton::clicked, this, &MainWindow::addBook);
     connect(m_bookIsbn, &QLineEdit::returnPressed, this, &MainWindow::addBook);
@@ -167,7 +166,7 @@ QWidget *MainWindow::buildBooksPage()
     connect(off, &QPushButton::clicked, this, [change] { change(false); });
     connect(remove, &QPushButton::clicked, this, [change] { change(true); });
     auto *fullForm = new QPushButton(QStringLiteral("新增完整书目"));
-    grid->addWidget(fullForm, 3, 3);
+    grid->addWidget(fullForm, row+1, 0);
     connect(fullForm, &QPushButton::clicked, this, [this] { editCatalogBook(); });
     return page;
 }

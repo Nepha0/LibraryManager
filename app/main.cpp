@@ -1,3 +1,4 @@
+#include <QIcon>
 #include "mainwindow.h"
 #include "../common/database.h"
 #include "../tests/service_smoke_test.h"
@@ -36,6 +37,9 @@ int main(int argc, char *argv[])
     app.installEventFilter(new SelectableTextFilter(&app));
     app.setOrganizationName(QStringLiteral("LibraryTeam"));
     app.setApplicationName(QStringLiteral("LibraryManager"));
+
+    app.setWindowIcon(QIcon(QStringLiteral(":/icons/app.ico")));
+    app.setApplicationDisplayName(QStringLiteral("图书管理系统"));
 
     QFile styleFile(QStringLiteral(":/styles/app.qss"));
     if (styleFile.open(QIODevice::ReadOnly | QIODevice::Text)) {

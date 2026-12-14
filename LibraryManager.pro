@@ -40,7 +40,8 @@ SOURCES += app/main.cpp \
            books/demobookservice.cpp \
            circulation/circulationservice.cpp \
            statistics/statisticsservice.cpp
-HEADERS += app/mainwindow.h \
+HEADERS += app/folio.h \
+           app/mainwindow.h \
            app/windowwidgets.h \
            tests/service_smoke_test.h \
            app/backendintegration.h \
@@ -50,3 +51,4 @@ HEADERS += app/mainwindow.h \
            circulation/circulationservice.h \
            statistics/statisticsservice.h
 RESOURCES += resources/resources.qrc
+RC_FILE = resources/app.rc

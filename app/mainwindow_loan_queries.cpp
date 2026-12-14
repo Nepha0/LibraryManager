@@ -6,7 +6,9 @@
 #include "../library-backend-c/src/services/OverdueService.h"
 #include "../library-backend-c/src/services/RenewService.h"
 #include <QCheckBox>
-#include <QDateEdit>
+#include <QCalendarWidget>
+#include <QMenu>
+#include <QWidgetAction>
 #include <QTabWidget>
 
 using namespace ServiceWidgets;
@@ -24,22 +26,48 @@ QWidget *MainWindow::buildLoanQueriesPage()
     auto *dates = new QCheckBox(QStringLiteral("借出日期"));
     auto *dateRow = new QHBoxLayout;
     dateRow->addWidget(dates);
-    auto *from = new QDateEdit(QDate::currentDate().addDays(-30));
-    auto *to = new QDateEdit(QDate::currentDate());
-    for (auto *date : {from, to}) {
-        date->setDisplayFormat(QStringLiteral("yyyy-MM-dd"));
-        date->setCalendarPopup(true);
-        date->setEnabled(false);
-        dateRow->addWidget(date);
-        connect(dates, &QCheckBox::toggled, date, &QDateEdit::setEnabled);
-    }
-    history->actions->addLayout(dateRow);
+    auto addDate = [dateRow,dates](QDate initial, const QString &label) {
+        auto *button = new QPushButton(initial.toString(Qt::ISODate) + QStringLiteral("  ▾"));
+        button->setAccessibleName(label);
+        button->setToolTip(label);
+        button->setObjectName(QStringLiteral("loanDate"));
+        dateRow->addWidget(button);
+        auto *menu = new QMenu(button);
+        auto *action = new QWidgetAction(menu);
+        auto *calendar = new QCalendarWidget;
+        calendar->setLocale(QLocale(QLocale::Chinese));
+        calendar->setVerticalHeaderFormat(QCalendarWidget::NoVerticalHeader);
+        calendar->setSelectedDate(initial);
+        action->setDefaultWidget(calendar);
+        menu->addAction(action);
+        connect(button, &QPushButton::clicked, menu, [button,calendar,menu] {
+            calendar->showSelectedDate();
+            menu->popup(button->mapToGlobal(QPoint(0,button->height())));
+            calendar->setFocus();
+        });
+        auto select = [dates,menu,button](const QDate &value) {
+            button->setProperty("chosenDate",value);
+            button->setText(value.toString(Qt::ISODate) + QStringLiteral("  ▾"));
+            dates->setChecked(true);
+            menu->close();
+        };
+        button->setProperty("chosenDate",initial);
+        connect(calendar,&QCalendarWidget::clicked,button,select);
+        connect(calendar,&QCalendarWidget::activated,button,select);
+        return button;
+    };
+    auto *from = addDate(QDate::currentDate().addDays(-30),QStringLiteral("开始日期"));
+    dateRow->addWidget(new QLabel(QStringLiteral("至")));
+    auto *to = addDate(QDate::currentDate(),QStringLiteral("结束日期"));
+    history->filters->addLayout(dateRow);
     history->bind([=](int page) {
         QVariantMap filter{{"reader_no", readerNo->text()}, {"title", title->text()}, {"status", status->currentData()}};
         if (dates->isChecked()) {
-            if (from->date() > to->date()) return lib::Result::fail(lib::ErrorCode::InvalidCondition, QStringLiteral("开始日期不能晚于结束日期"));
-            filter.insert("from", from->date().toString(Qt::ISODate));
-            filter.insert("to", to->date().toString(Qt::ISODate));
+            const QDate start = from->property("chosenDate").toDate();
+            const QDate end = to->property("chosenDate").toDate();
+            if (start > end) return lib::Result::fail(lib::ErrorCode::InvalidCondition, QStringLiteral("开始日期不能晚于结束日期"));
+            filter.insert("from", start.toString(Qt::ISODate));
+            filter.insert("to", end.toString(Qt::ISODate));
         }
         return lib::BorrowService(Database::connection(), nullptr, {}).listLoans(operatorContext(), filter, page, ListPage::pageSize);
     });
