@@ -4,6 +4,9 @@ TEMPLATE = app
 TARGET = LibraryManager
 INCLUDEPATH += $$PWD
 INCLUDEPATH += $$PWD/library-backend-a/src
+# 后端C服务的头文件以 "services/..." 方式互相包含（PR #12 引入），
+# 独立构建时由 library-backend-c/src/src.pro 提供该路径，应用总工程需同步补齐。
+INCLUDEPATH += $$PWD/library-backend-c/src
 include(library-backend-b/backend-b.pri)
 INCLUDEPATH += $$PWD/library-backend-a/third_party/QXlsx
 SOURCES += $$files($$PWD/library-backend-a/third_party/QXlsx/*.cpp)

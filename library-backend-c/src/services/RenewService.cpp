@@ -1,5 +1,8 @@
 #include "RenewService.h"
 
+#include "services/CopyService.h"        // 惰性清理用（A 端状态机）
+#include "services/ReservationService.h" // 续借入口惰性释放超时待取
+
 #include <QSqlError>
 
 namespace lib {
@@ -51,6 +54,16 @@ Result RenewService::processRenewal(const OperatorContext& op, qint64 loanId, bo
         && (!readerUserId.isValid() || readerUserId.toLongLong() != op.userId))
         return Result::fail(ErrorCode::NoPermission, QStringLiteral("无权限：读者仅可续借本人借阅记录"));
 
+    // 3.5) 惰性清理（仅 staff 办理时触发）：该书"超时待取释放 + 队首顺延"，避免已超时的
+    //      ready_to_pick 预约永久卡住续借。promoteNext 自带事务，须在续借事务开启前调用；
+    //      尽力而为，失败（无排队/无副本/状态竞争）忽略，不影响续借主流程。
+    // 预检只读取预约状态，实际办理时才释放副本、顺延队列。
+    if (apply && active && op.isStaff()) {
+        CopyService copies(m_db);
+        ReservationService resv(m_db, &copies, m_eligibility);
+        resv.promoteNext(op, bookId);
+    }
+
     // 4) 五条规则逐条检查，全部不通过原因一次性返回（3004）
     QStringList reasons;
     const QDate today = QDate::currentDate();
@@ -70,9 +83,11 @@ Result RenewService::processRenewal(const OperatorContext& op, qint64 loanId, bo
     // 该图书无"其他读者"的排队中/待取预约
     q.prepare(QStringLiteral(
         "SELECT COUNT(*) FROM reservations "
-        "WHERE book_id = ? AND status IN ('waiting','ready_to_pick') AND reader_id <> ?"));
+        "WHERE book_id = ? AND reader_id <> ? AND (status = 'waiting' OR "
+        "(status = 'ready_to_pick' AND (pickup_deadline IS NULL OR pickup_deadline >= ?)))"));
     q.addBindValue(bookId);
     q.addBindValue(readerId);
+    q.addBindValue(QDateTime::currentDateTime());
     if (!q.exec() || !q.next())
         return Result::fail(ErrorCode::DbError, QStringLiteral("查询预约冲突失败: %1").arg(q.lastError().text()));
     if (q.value(0).toInt() > 0)
