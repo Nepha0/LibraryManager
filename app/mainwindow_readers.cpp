@@ -28,7 +28,9 @@ constexpr int ReaderPageSize = 50;
 QWidget *MainWindow::buildReadersPage()
 {
     auto *page = new QWidget;
-    auto *layout = new QVBoxLayout(page);
+    auto *workspace = new QHBoxLayout(page);
+    auto *layout = new QVBoxLayout;
+    workspace->addLayout(layout,1);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(14);
 
@@ -41,7 +43,8 @@ QWidget *MainWindow::buildReadersPage()
             QStringLiteral("新增或编辑读者"),
             QStringLiteral("panelTitle")));
 
-    auto *form = new QHBoxLayout;
+    auto *form = new QVBoxLayout;
+    formPanel->setFixedWidth(244);
 
     m_readerNo = new QLineEdit;
     m_readerNo->setPlaceholderText(
@@ -68,9 +71,12 @@ QWidget *MainWindow::buildReadersPage()
         new QPushButton(
             QStringLiteral("清空选择"));
 
-    form->addWidget(m_readerNo, 2);
-    form->addWidget(m_readerName, 2);
-    form->addWidget(m_readerPhone, 2);
+    form->addWidget(makeLabel(QStringLiteral("证号"),QStringLiteral("fieldLabel")));
+    form->addWidget(m_readerNo);
+    form->addWidget(makeLabel(QStringLiteral("姓名"),QStringLiteral("fieldLabel")));
+    form->addWidget(m_readerName);
+    form->addWidget(makeLabel(QStringLiteral("联系方式"),QStringLiteral("fieldLabel")));
+    form->addWidget(m_readerPhone);
     form->addWidget(addButton);
     form->addWidget(updateButton);
     form->addWidget(statusButton);
@@ -84,7 +90,8 @@ QWidget *MainWindow::buildReadersPage()
     m_readerDetail->setWordWrap(true);
     formLayout->addWidget(m_readerDetail);
 
-    layout->addWidget(formPanel);
+    formLayout->addStretch();
+    workspace->addWidget(formPanel);
 
     auto *filterPanel = makePanel();
     auto *filterLayout =
@@ -153,6 +160,7 @@ QWidget *MainWindow::buildReadersPage()
     m_readerPageLabel = makeLabel(QString());
     m_readerPreviousPage->setEnabled(false);
     m_readerNextPage->setEnabled(false);
+    pagination->addStretch();
     pagination->addStretch();
     pagination->addWidget(m_readerPreviousPage);
     pagination->addWidget(m_readerPageLabel);

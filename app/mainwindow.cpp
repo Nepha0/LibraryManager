@@ -1,3 +1,4 @@
+#include "folio.h"
 #include "mainwindow.h"
 #include "windowwidgets.h"
 #include "../library-backend-b/src/auth/userservice.h"
@@ -29,7 +30,7 @@ using namespace WindowWidgets;
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 {
-    setWindowTitle(QStringLiteral("LibraryManager · 馆务工作台"));
+    setWindowTitle(QStringLiteral("图书管理系统"));
     resize(1280, 800);
     setMinimumSize(800, 450);
 
@@ -130,52 +131,31 @@ QWidget *MainWindow::buildLoginPage()
     auto *page = new QWidget;
     page->setObjectName(QStringLiteral("loginPage"));
     auto *outer = new QVBoxLayout(page);
-    outer->setContentsMargins(48, 40, 48, 48);
-    outer->addStretch();
-
-    auto *content = new QWidget;
-    content->setMaximumWidth(920);
+    outer->setContentsMargins(24, 24, 24, 24);
+    auto *content = makePanel(QStringLiteral("loginPanel"));
+    content->setMaximumSize(1040, 612);
+    content->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    content->setMinimumHeight(510);
     auto *contentLayout = new QHBoxLayout(content);
-    contentLayout->setContentsMargins(0, 0, 0, 0);
-    contentLayout->setSpacing(42);
-
-    auto *intro = new QWidget;
-    intro->setMinimumWidth(390);
+    contentLayout->setContentsMargins(9, 9, 9, 9);
+    auto *intro = new FolioLandscape(true);
+    intro->setMinimumWidth(300);
     auto *introLayout = new QVBoxLayout(intro);
-    introLayout->setContentsMargins(0, 26, 0, 26);
-    auto *eyebrow = makeLabel(QStringLiteral("LIBRARY OPERATIONS"),
-                              QStringLiteral("eyebrow"));
-    auto *title = makeLabel(QStringLiteral("馆务工作台"),
-                            QStringLiteral("loginTitle"));
-    auto *subtitle = makeLabel(
-        QStringLiteral("统一管理馆藏、读者与借阅流转"),
-        QStringLiteral("loginSubtitle"));
-    subtitle->setWordWrap(true);
-    auto *rule = new QFrame;
-    rule->setObjectName(QStringLiteral("titleRule"));
-    rule->setFixedSize(56, 4);
-    auto *note = makeLabel(
-        QStringLiteral("课程演示版 · Qt Widgets + MySQL"),
-        QStringLiteral("loginNote"));
-    introLayout->addWidget(eyebrow);
-    introLayout->addSpacing(12);
-    introLayout->addWidget(title);
-    introLayout->addWidget(subtitle);
-    introLayout->addSpacing(22);
-    introLayout->addWidget(rule);
+    introLayout->setContentsMargins(38, 50, 20, 28);
+    introLayout->addWidget(makeLabel(QStringLiteral("LIBRARY    /    MANAGEMENT"), QStringLiteral("eyebrow")));
+    introLayout->addSpacing(32);
+    introLayout->addWidget(makeLabel(QStringLiteral("图书管理系统"), QStringLiteral("loginTitle")));
+    introLayout->addWidget(makeLabel(QStringLiteral("馆藏检索    ·    借阅服务    ·    馆务管理"), QStringLiteral("loginSubtitle")));
     introLayout->addStretch();
-    introLayout->addWidget(note);
-
-    auto *formPanel = makePanel(QStringLiteral("loginPanel"));
-    formPanel->setMinimumWidth(390);
+    auto *formPanel = new QWidget;
+    formPanel->setMinimumWidth(370);
     auto *formLayout = new QVBoxLayout(formPanel);
-    formLayout->setContentsMargins(36, 34, 36, 34);
-    formLayout->setSpacing(12);
-    formLayout->addWidget(makeLabel(QStringLiteral("账号登录"),
-                                    QStringLiteral("panelTitle")));
-    formLayout->addWidget(makeLabel(QStringLiteral("馆员和读者均可登录"),
-                                    QStringLiteral("mutedText")));
-    formLayout->addSpacing(10);
+    formLayout->setContentsMargins(44, 24, 44, 24);
+    formLayout->setSpacing(10);
+    formLayout->addStretch();
+    formLayout->addWidget(makeLabel(QStringLiteral("登录图书馆"), QStringLiteral("pageTitle")));
+    formLayout->addWidget(makeLabel(QStringLiteral("使用馆员或读者账号进入系统"), QStringLiteral("mutedText")));
+    formLayout->addSpacing(18);
     formLayout->addWidget(makeLabel(QStringLiteral("账号"),
                                     QStringLiteral("fieldLabel")));
     m_usernameEdit = new QLineEdit(QStringLiteral("admin"));
@@ -186,25 +166,52 @@ QWidget *MainWindow::buildLoginPage()
     m_passwordEdit = new QLineEdit(QStringLiteral("admin123"));
     m_passwordEdit->setEchoMode(QLineEdit::Password);
     m_passwordEdit->setPlaceholderText(QStringLiteral("请输入密码"));
-    formLayout->addWidget(m_passwordEdit);
+    auto *passwordRow = new QHBoxLayout;
+    passwordRow->addWidget(m_passwordEdit, 1);
+    auto *reveal = new QPushButton(QStringLiteral("显示"));
+    reveal->setCheckable(true);
+    reveal->setAccessibleName(QStringLiteral("显示或隐藏密码"));
+    connect(reveal, &QPushButton::toggled, this, [this, reveal](bool on) {
+        m_passwordEdit->setEchoMode(on ? QLineEdit::Normal : QLineEdit::Password);
+        reveal->setText(on ? QStringLiteral("隐藏") : QStringLiteral("显示"));
+    });
+    connect(m_rootStack, &QStackedWidget::currentChanged, reveal, [reveal] { reveal->setChecked(false); });
+    passwordRow->addWidget(reveal);
+    formLayout->addLayout(passwordRow);
     m_loginError = makeLabel(QString(), QStringLiteral("errorText"));
     m_loginError->setWordWrap(true);
     formLayout->addWidget(m_loginError);
     auto *loginButton = makePrimaryButton(QStringLiteral("登录"));
     loginButton->setMinimumHeight(44);
     formLayout->addWidget(loginButton);
-    formLayout->addWidget(makeLabel(
-        QStringLiteral("管理员  admin / admin123\n读者  reader / reader123"),
-        QStringLiteral("demoHint")));
-
+    formLayout->addSpacing(10);
+    auto *presets = new QHBoxLayout;
+    for (const auto &account : {QStringLiteral("admin"), QStringLiteral("reader")}) {
+        auto *preset = new QPushButton(account == QStringLiteral("admin")
+            ? QStringLiteral("管理员演示") : QStringLiteral("读者演示"));
+        preset->setObjectName(QStringLiteral("preset"));
+        presets->addWidget(preset);
+        connect(preset, &QPushButton::clicked, this, [this, account] {
+            m_usernameEdit->setText(account);
+            m_passwordEdit->setText(account + QStringLiteral("123"));
+            m_loginError->clear();
+            m_passwordEdit->setFocus();
+        });
+    }
+    formLayout->addLayout(presets);
+    formLayout->addStretch();
+    connect(m_usernameEdit, &QLineEdit::returnPressed, m_passwordEdit, [this] { m_passwordEdit->setFocus(); });
     connect(loginButton, &QPushButton::clicked, this, &MainWindow::handleLogin);
     connect(m_passwordEdit, &QLineEdit::returnPressed,
             this, &MainWindow::handleLogin);
 
-    contentLayout->addWidget(intro, 1);
-    contentLayout->addWidget(formPanel);
-    outer->addWidget(content, 0, Qt::AlignHCenter);
-    outer->addStretch();
+    contentLayout->addWidget(formPanel, 10);
+    contentLayout->addWidget(intro, 11);
+    auto *row = new QHBoxLayout;
+    row->addStretch(1);
+    row->addWidget(content, 1000);
+    row->addStretch(1);
+    outer->addLayout(row);
     return makeScrollablePage(page);
 }
 

@@ -1,3 +1,4 @@
+#include <QLineEdit>
 #include "windowwidgets.h"
 
 #include <QApplication>
@@ -199,9 +200,6 @@ void ToastNotification::showMessage(const QString &message, bool success)
 }
 
 namespace {
-constexpr int chartSidePadding = 16;
-constexpr int chartBottomPadding = 28;
-constexpr int chartTopPadding = 24;
 
 class CopyableTable : public QTableWidget
 {
@@ -230,6 +228,20 @@ public:
     }
 
 protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        QTableWidget::paintEvent(event);
+        if (rowCount() || viewport()->height() < 70) return;
+        QPainter painter(viewport());
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.translate(viewport()->rect().center());
+        painter.setPen(QPen(QColor("#6682AB"), 1.6));
+        for (int x : {-16, -7, 2}) painter.drawRoundedRect(x, -26, 6, 22, 2, 2);
+        painter.drawLine(-21, -1, 20, -1);
+        painter.setPen(QColor("#566882"));
+        painter.drawText(QRect(-100, 7, 200, 26), Qt::AlignCenter, QStringLiteral("暂无记录"));
+    }
+
     void showEvent(QShowEvent *event) override
     {
         QTableWidget::showEvent(event);
@@ -394,6 +406,8 @@ private:
             int capW = 240;
             if (role == ColumnRole::Compact) {
                 minW[c] = qMax(60, headerW);
+                if (headerText.endsWith(QStringLiteral("日期")))
+                    minW[c] = qMax(minW[c], cellFm.horizontalAdvance(QStringLiteral("2026-12-31")) + 28);
                 capW = 200;
                 weight[c] = 0;
             } else if (role == ColumnRole::Primary) {
@@ -568,7 +582,7 @@ protected:
             QPainter painter(viewport());
             painter.setRenderHint(QPainter::Antialiasing, true);
             painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor(QStringLiteral("#0066CC")));
+            painter.setBrush(QColor(QStringLiteral("#375886")));
             painter.drawRoundedRect(m_indicatorRect, 8, 8);
         }
         QListWidget::paintEvent(event);
@@ -642,34 +656,30 @@ void DashboardChartWidget::positionLabels()
 {
     m_emptyState->setGeometry(rect());
     if (m_bars.isEmpty()) return;
-    const int slotWidth = (width() - 2 * chartSidePadding) / m_bars.size();
-    const int baseline = height() - chartBottomPadding;
-    int maximum = 1;
-    for (const auto &bar : m_bars) maximum = qMax(maximum, bar.second);
-    for (qsizetype i = 0; i < m_bars.size(); ++i) {
-        const int barHeight = qMax(4, int(double(m_bars[i].second) / maximum * (baseline - chartTopPadding)));
-        const int x = chartSidePadding + i * slotWidth;
-        m_values[i]->setGeometry(x, baseline - barHeight - 20, slotWidth, 18);
-        m_captions[i]->setGeometry(x, baseline + 6, slotWidth, 20);
+    const int step = height()/m_bars.size();
+    for (int i=0; i<m_bars.size(); ++i) {
+        int y = step*i + step/2 - 18;
+        m_captions[i]->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        m_captions[i]->setGeometry(0,y, width()/2,20);
+        m_values[i]->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        m_values[i]->setGeometry(width()/2,y,width()/2,20);
     }
 }
 
-void DashboardChartWidget::paintEvent(QPaintEvent *event)
+void DashboardChartWidget::paintEvent(QPaintEvent *)
 {
-    Q_UNUSED(event)
-    if (m_bars.isEmpty()) return;
     QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
-    const int baseline = height() - chartBottomPadding;
-    for (qsizetype i = 0; i < m_values.size(); ++i) {
-        const QRect label = m_values[i]->geometry();
-        const int barWidth = qMin(44, qMax(18, label.width() / 2));
-        const int barTop = label.top() + 20;
-        painter.setBrush(i == 0 ? QColor(QStringLiteral("#0066CC"))
-                                : QColor(QStringLiteral("#D2D2D7")));
-        painter.drawRoundedRect(QRect(label.x() + (label.width() - barWidth) / 2,
-                                       barTop, barWidth, baseline - barTop), 6, 6);
+    const QColor colors[] = {QColor("#355784"), QColor("#3B8C89"), QColor("#D89B4C"), QColor("#CD5947")};
+    int peak = 1;
+    for (const auto &bar : m_bars) peak = qMax(peak,bar.second);
+    for (int i=0; i<m_bars.size(); ++i) {
+        const int y = m_values[i]->y()+26;
+        painter.setBrush(QColor("#EBEFF5"));
+        painter.drawRoundedRect(0,y,width(),8,4,4);
+        painter.setBrush(colors[i%4]);
+        painter.drawRoundedRect(0,y,qRound(width()*double(m_bars[i].second)/peak),8,4,4);
     }
 }
 
@@ -680,18 +690,65 @@ PageShell::PageShell(const QString &subtitle)
     shellLayout->setSpacing(0);
 
     auto *sidebar = makePanel(QStringLiteral("sidebar"));
-    sidebar->setFixedWidth(230);
+    sidebar->setFixedWidth(212);
     auto *sideLayout = new QVBoxLayout(sidebar);
-    sideLayout->setContentsMargins(20, 24, 20, 20);
+    sideLayout->setContentsMargins(16, 30, 16, 20);
     sideLayout->setSpacing(8);
-    sideLayout->addWidget(makeLabel(QStringLiteral("LibraryManager"), QStringLiteral("brand")));
+    sideLayout->addWidget(makeLabel(QStringLiteral("图书管理系统"), QStringLiteral("brand")));
     sideLayout->addWidget(makeLabel(subtitle, QStringLiteral("brandSub")));
-    sideLayout->addSpacing(24);
+    sideLayout->addSpacing(12);
+    auto *jump = new QLineEdit;
+    jump->setObjectName(QStringLiteral("jump"));
+    jump->setPlaceholderText(QStringLiteral("查找页面    Ctrl+K"));
+    jump->setClearButtonEnabled(true);
+    sideLayout->addWidget(jump);
+    auto *focusJump = new QShortcut(QKeySequence(QStringLiteral("Ctrl+K")), this);
+    connect(focusJump, &QShortcut::activated, jump, [jump] { jump->setFocus(); jump->selectAll(); });
     navigation = new AnimatedNavList;
     navigation->setObjectName(QStringLiteral("navigation"));
     navigation->setFrameShape(QFrame::NoFrame);
     navigation->setIconSize(QSize(20, 20));
     sideLayout->addWidget(navigation, 1);
+    // Keep the real navigation and its selection stable while filtering.
+    auto *results = new QListWidget;
+    results->setObjectName(QStringLiteral("jumpResults"));
+    results->setIconSize(navigation->iconSize());
+    results->hide();
+    sideLayout->addWidget(results, 1);
+    auto *noMatch = makeLabel(QStringLiteral("没有匹配的页面"), QStringLiteral("brandSub"));
+    noMatch->hide();
+    sideLayout->addWidget(noMatch);
+    connect(jump, &QLineEdit::textChanged, this, [this,results,noMatch](const QString &text) {
+        const QString term = text.trimmed();
+        results->clear();
+        if (!term.isEmpty()) {
+            for (int i=0; i<navigation->count(); ++i) {
+                auto *entry = navigation->item(i);
+                if (!entry->text().contains(term, Qt::CaseInsensitive)) continue;
+                auto *match = new QListWidgetItem(entry->icon(), entry->text(), results);
+                match->setSizeHint(entry->sizeHint());
+                match->setData(Qt::UserRole, i);
+            }
+        }
+        navigation->setVisible(term.isEmpty());
+        results->setVisible(!term.isEmpty());
+        noMatch->setVisible(!term.isEmpty() && !results->count());
+        if (results->count()) results->setCurrentRow(0);
+    });
+    auto choose = [this,jump](QListWidgetItem *match) {
+        if (!match) return;
+        const int row = match->data(Qt::UserRole).toInt();
+        jump->clear();
+        navigation->setCurrentRow(row);
+        navigation->scrollToItem(navigation->item(row));
+        navigation->setFocus();
+    };
+    connect(results, &QListWidget::itemClicked, this, choose);
+    connect(jump, &QLineEdit::returnPressed, this, [results,choose] { choose(results->currentItem()); });
+    auto *confirm = new QShortcut(QKeySequence(Qt::Key_Return), results);
+    confirm->setContext(Qt::WidgetShortcut);
+    connect(confirm, &QShortcut::activated, results, [results,choose] { choose(results->currentItem()); });
+    connect(navigation, &QListWidget::currentRowChanged, jump, &QLineEdit::clear);
     shellLayout->addWidget(sidebar);
 
     auto *mainArea = new QWidget;
@@ -710,7 +767,7 @@ PageShell::PageShell(const QString &subtitle)
     logout->setObjectName(QStringLiteral("logoutButton"));
     header->addWidget(title);
     header->addStretch();
-    header->addWidget(identity);
+    sideLayout->addWidget(identity);
     header->addWidget(logout);
     mainLayout->addWidget(topBar);
     pages = new QStackedWidget;
@@ -748,7 +805,7 @@ QIcon renderTintedSvgIcon(const QString &resourcePath)
         return pixmap;
     };
     QIcon icon;
-    icon.addPixmap(renderForColor("#333333"), QIcon::Normal);
+    icon.addPixmap(renderForColor("#CAD6EC"), QIcon::Normal);
     icon.addPixmap(renderForColor("#FFFFFF"), QIcon::Selected);
     return icon;
 }
@@ -829,7 +886,9 @@ QTableWidget *makeTable(const QStringList &headers)
     table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     table->verticalHeader()->setVisible(false);
-    table->verticalHeader()->setDefaultSectionSize(40);
+    table->verticalHeader()->setDefaultSectionSize(44);
+    table->setShowGrid(false);
+    table->setMouseTracking(true);
     table->setItemDelegate(new StatusBadgeDelegate(table));
     auto *header = table->horizontalHeader();
     header->setStretchLastSection(false);
@@ -857,10 +916,12 @@ QWidget *makeMetric(const QString &caption, QLabel **valueLabel,
     auto *rule = new QFrame;
     rule->setObjectName(QStringLiteral("metricRule"));
     rule->setProperty("accent", accentName);
-    rule->setFixedHeight(3);
-    layout->addWidget(captionLabel);
+    rule->setFixedSize(8,8);
+    auto *line = new QHBoxLayout;
+    line->addWidget(rule);
+    line->addWidget(captionLabel, 1);
+    layout->addLayout(line);
     layout->addWidget(value);
-    layout->addWidget(rule);
     *valueLabel = value;
     return panel;
 }

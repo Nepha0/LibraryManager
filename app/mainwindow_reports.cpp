@@ -1,3 +1,6 @@
+#include <QLocale>
+#include "folio.h"
+#include <QDate>
 #include "mainwindow.h"
 #include "windowwidgets.h"
 
@@ -23,10 +26,12 @@ QWidget *MainWindow::buildDashboardPage()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(16);
 
-    layout->addWidget(makeLabel(QStringLiteral("馆藏运营概览"), QStringLiteral("sectionTitle")));
-    layout->addWidget(makeLabel(QStringLiteral("借阅状态与关键数据会随业务操作实时更新。"),
-                                QStringLiteral("mutedText")));
-
+    auto *banner = new FolioLandscape;
+    auto *summary = new QVBoxLayout(banner);
+    summary->setContentsMargins(26, 18, 26, 18);
+    summary->addWidget(makeLabel(QStringLiteral("馆藏运营概览"), QStringLiteral("bannerTitle")));
+    summary->addWidget(makeLabel(QLocale(QLocale::Chinese).toString(QDate::currentDate(), QStringLiteral("yyyy 年 M 月 d 日   ·   dddd")), QStringLiteral("bannerDate")));
+    layout->addWidget(banner);
     auto *shortcuts = new QGridLayout;
     shortcuts->setSpacing(12);
     const struct {
@@ -41,20 +46,21 @@ QWidget *MainWindow::buildDashboardPage()
         {QStringLiteral("读者管理"), QStringLiteral("读者管理"), {}},
         {QStringLiteral("预约管理"), QStringLiteral("预约管理"), {}},
     };
-    constexpr int columns = 3;
+    constexpr int columns = 6;
     for (int column = 0; column < columns; ++column)
         shortcuts->setColumnStretch(column, 1);
     int index = 0;
     for (const auto &entry : entries) {
         auto *button = new QPushButton(entry.label);
-        button->setMinimumHeight(44);
+        button->setObjectName(QStringLiteral("shortcut"));
+        button->setMinimumHeight(42);
         shortcuts->addWidget(button, index / columns, index % columns);
         connect(button, &QPushButton::clicked, this, [this, entry] {
             if (selectStaffPage(entry.page) && entry.action) entry.action();
         });
         ++index;
     }
-    layout->addLayout(shortcuts);
+
 
     auto *metrics = new QHBoxLayout;
     metrics->setSpacing(12);
@@ -69,6 +75,7 @@ QWidget *MainWindow::buildDashboardPage()
     metrics->addWidget(makeMetric(QStringLiteral("今日应还"), &m_dueTodayStat, QStringLiteral("orange")));
     metrics->addWidget(makeMetric(QStringLiteral("待处理预约"), &m_pendingReservationsStat, QStringLiteral("blue")));
     layout->addLayout(metrics);
+    layout->addLayout(shortcuts);
 
     auto *contentRow = new QHBoxLayout;
     contentRow->setSpacing(14);
@@ -88,6 +95,7 @@ QWidget *MainWindow::buildDashboardPage()
         QStringLiteral("馆藏"), QStringLiteral("册编号"),
         QStringLiteral("应还日期"), QStringLiteral("状态")
     });
+    m_dashboardLoans->setMinimumHeight(220);
     recentLayout->addWidget(m_dashboardLoans);
 
     auto *chartPanel = makePanel();
@@ -156,7 +164,7 @@ void MainWindow::exportLoans()
     const QString fileName = QFileDialog::getSaveFileName(
         this, QStringLiteral("导出借阅流水"),
         QStringLiteral("借阅流水-%1.csv")
-            .arg(QDate::currentDate().toString(QStringLiteral("yyyyMMdd"))),
+            .arg(QLocale(QLocale::Chinese).toString(QDate::currentDate(), QStringLiteral("yyyyMMdd"))),
         QStringLiteral("CSV 文件 (*.csv)"));
     if (fileName.isEmpty()) {
         return;

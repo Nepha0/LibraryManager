@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/">
+        <file alias="icons/app.ico">icons/app.ico</file>
         <file alias="styles/app.qss">styles/app.qss</file>
         <file alias="icons/nav-dashboard.svg">icons/nav-dashboard.svg</file>
         <file alias="icons/nav-books.svg">icons/nav-books.svg</file>
