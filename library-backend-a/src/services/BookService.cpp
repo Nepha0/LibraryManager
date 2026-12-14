@@ -150,7 +150,7 @@ Result BookService::updateBook(const OperatorContext& op, qint64 bookId, const Q
         sets << QStringLiteral("%1 = ?").arg(k);
         binds << norm.value(k);
     }
-    sets << QStringLiteral("updated_at = ") + DatabaseManager::instance().nowExpr();
+    sets << QStringLiteral("updated_at = ") + DatabaseManager::nowExpr(m_db);
 
     QSqlQuery q(m_db);
     q.prepare(QStringLiteral("UPDATE books SET %1 WHERE id = %2")
@@ -159,7 +159,9 @@ Result BookService::updateBook(const OperatorContext& op, qint64 bookId, const Q
     if (!q.exec())
         return Result::fail(ErrorCode::DbError,
                             QStringLiteral("更新图书失败: %1").arg(q.lastError().text()));
-    return fetchBookRow(bookId, nullptr);
+    Result r = fetchBookRow(bookId, nullptr);
+    r.message = QStringLiteral("已更新");
+    return r;
 }
 
 // ===================== 副本统计（getBook 与列表页共用） =====================
@@ -346,12 +348,15 @@ Result BookService::shelveOff(const OperatorContext& op, qint64 bookId)
         return Result::fail(ErrorCode::BookShelvedOff, QStringLiteral("该图书已处于下架状态"));
 
     QSqlQuery q(m_db);
-    q.prepare(QStringLiteral("UPDATE books SET status = 'shelved_off', updated_at = ")
-                  + DatabaseManager::instance().nowExpr()
-                  + QStringLiteral(" WHERE id = ?"));
+    if (!q.prepare(QStringLiteral("UPDATE books SET status = 'shelved_off', updated_at = ")
+                       + DatabaseManager::nowExpr(m_db)
+                       + QStringLiteral(" WHERE id = ?")))
+        return Result::fail(ErrorCode::DbError,
+                            QStringLiteral("下架图书失败：%1").arg(q.lastError().text()));
     q.addBindValue(bookId);
     if (!q.exec() || q.numRowsAffected() != 1)
-        return Result::fail(ErrorCode::DbError, QStringLiteral("下架图书失败"));
+        return Result::fail(ErrorCode::DbError,
+                            QStringLiteral("下架图书失败：%1").arg(q.lastError().text()));
     return Result::success(QStringLiteral("图书《%1》已下架").arg(existing.value(QStringLiteral("title")).toString()));
 }
 

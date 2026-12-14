@@ -43,7 +43,6 @@ Result RecommendService::recommend(const OperatorContext& op, qint64 readerId)
         "LEFT JOIN (SELECT book_id, COUNT(*) AS frequency FROM loans "
         "           WHERE borrowed_at >= ? GROUP BY book_id) popular ON popular.book_id = b.id "
         "WHERE b.status = 'active' AND stock.available_count > 0 "
-        "  AND (preference.frequency IS NOT NULL OR popular.frequency IS NOT NULL) "
         "  AND NOT EXISTS (SELECT 1 FROM loans seen WHERE seen.reader_id = ? AND seen.book_id = b.id) "
         "ORDER BY COALESCE(preference.frequency, 0) DESC, COALESCE(popular.frequency, 0) DESC, b.id "
         "LIMIT 10"));

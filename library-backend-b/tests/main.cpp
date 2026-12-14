@@ -1248,7 +1248,7 @@ int main(int argc, char *argv[])
             && readerDetail->totalLoans == 0
             && readerDetail->info.activeLoans == 0
             && readerDetail->returnedLoans == 0
-            && readerDetail->overdueLoans == 0,
+            && readerDetail->info.overdueLoans == 0,
         QStringLiteral("查询单个读者详情成功"));
 
     const auto unauthorizedReaderDetail =
@@ -1349,7 +1349,7 @@ int main(int argc, char *argv[])
             && borrowedReaderDetail->totalLoans == 1
             && borrowedReaderDetail->info.activeLoans == 1
             && borrowedReaderDetail->returnedLoans == 0
-            && borrowedReaderDetail->overdueLoans == 0,
+            && borrowedReaderDetail->info.overdueLoans == 0,
         QStringLiteral("读者详情包含当前借阅概况"));
 
     const auto eligibilityOriginalLimit =

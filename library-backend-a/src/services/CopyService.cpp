@@ -151,21 +151,26 @@ Result CopyService::updateCopy(const OperatorContext& op, qint64 copyId, const Q
             return Result::fail(ErrorCode::InvalidCondition,
                                 QStringLiteral("入藏日期格式应为 yyyy-MM-dd"));
         sets << QStringLiteral("acquired_date = ?");
-        binds << d;
+        // 空串写入 MySQL DATE 列会触发 1292；留空按 NULL 处理
+        binds << (d.isEmpty() ? QVariant() : QVariant(d));
     }
     if (sets.isEmpty())
         return Result::fail(ErrorCode::InvalidCondition,
                             QStringLiteral("未提供任何可更新的字段（仅支持 location / acquired_date）"));
 
-    sets << QStringLiteral("updated_at = ") + DatabaseManager::instance().nowExpr();
+    sets << QStringLiteral("updated_at = ") + DatabaseManager::nowExpr(m_db);
     QSqlQuery q(m_db);
-    q.prepare(QStringLiteral("UPDATE book_copies SET %1 WHERE id = %2")
-                  .arg(sets.join(QStringLiteral(", "))).arg(copyId));
+    if (!q.prepare(QStringLiteral("UPDATE book_copies SET %1 WHERE id = %2")
+                       .arg(sets.join(QStringLiteral(", "))).arg(copyId)))
+        return Result::fail(ErrorCode::DbError,
+                            QStringLiteral("更新副本失败: %1").arg(q.lastError().text()));
     for (const QVariant& b : binds) q.addBindValue(b);
     if (!q.exec())
         return Result::fail(ErrorCode::DbError,
                             QStringLiteral("更新副本失败: %1").arg(q.lastError().text()));
-    return fetchCopyRow(copyId, nullptr);
+    Result r = fetchCopyRow(copyId, nullptr);
+    r.message = QStringLiteral("已更新");
+    return r;
 }
 
 // ===================== 状态变更 =====================
@@ -223,7 +228,9 @@ Result CopyService::changeCopyStatus(const OperatorContext& op, qint64 copyId, c
     if (!q.exec() || q.numRowsAffected() != 1)
         return Result::fail(ErrorCode::IllegalStatusTransition,
                             QStringLiteral("副本状态已被其他操作变更，请刷新后重试（当前状态：%1）").arg(fromDisp));
-    return fetchCopyRow(copyId, nullptr);
+    Result r = fetchCopyRow(copyId, nullptr);
+    r.message = QStringLiteral("已变更");
+    return r;
 }
 
 // ===================== 按图书查副本 =====================

@@ -106,6 +106,30 @@ QString validateDateCell(const QString& cell, const QString& fieldName, QString*
     return QString();
 }
 
+// 解析「数量」列：空串视为 0；接受 0-1000 的非负整数（含 xlsx 数值单元格常见的 "3.0"）
+bool parseQuantity(const QString& text, int* out)
+{
+    const QString v = text.trimmed();
+    if (v.isEmpty()) {
+        if (out) *out = 0;
+        return true;
+    }
+    bool ok = false;
+    int n = v.toInt(&ok);
+    if (!ok) {
+        bool dOk = false;
+        const double dv = v.toDouble(&dOk);
+        if (dOk && dv >= 0 && dv <= 1000 && dv == qFloor(dv)) {
+            n = static_cast<int>(dv);
+            ok = true;
+        }
+    }
+    if (!ok || n < 0 || n > 1000)
+        return false;
+    if (out) *out = n;
+    return true;
+}
+
 } // namespace
 
 // ===================== 表头映射 =====================
@@ -118,7 +142,7 @@ QString ImportExportService::mapHeader(const QStringList& header, bool bookMode,
         : QStringList { QStringLiteral("条码"), QStringLiteral("ISBN") };
     const QStringList optional = bookMode
         ? QStringList { QStringLiteral("作者"), QStringLiteral("出版社"), QStringLiteral("出版日期"),
-                        QStringLiteral("简介"), QStringLiteral("封面路径") }
+                        QStringLiteral("简介"), QStringLiteral("封面路径"), QStringLiteral("数量") }
         : QStringList { QStringLiteral("馆藏位置"), QStringLiteral("入藏日期") };
 
     for (int i = 0; i < header.size(); ++i)
@@ -133,6 +157,97 @@ QString ImportExportService::mapHeader(const QStringList& header, bool bookMode,
     for (const QString& col : optional)
         if (!colIndex->contains(col))
             colIndex->insert(col, -1); // 可选列缺失 → 跳过读取
+    return QString();
+}
+
+// ===================== 图书入库 + 自动生成副本 =====================
+QString ImportExportService::upsertBookAndCopies(
+    QSqlQuery& q, const QString& isbn, const QString& title,
+    const QString& author, const QString& publisher, const QString& publishDate,
+    qint64 categoryId, const QString& intro, const QString& coverPath, int copyCount)
+{
+    qint64 bookId = 0;
+    q.prepare(QStringLiteral("SELECT id, status FROM books WHERE isbn = ?"));
+    q.addBindValue(isbn);
+    if (!q.exec())
+        return QStringLiteral("书目查询失败：%1").arg(q.lastError().text());
+
+    if (q.next()) {
+        if (q.value(QStringLiteral("status")).toString() == QStringLiteral("shelved_off"))
+            return QStringLiteral("ISBN %1 对应图书已下架").arg(isbn);
+        bookId = q.value(0).toLongLong();
+    } else {
+        q.prepare(QStringLiteral(
+            "INSERT INTO books (isbn, title, author, publisher, publish_date,"
+            " category_id, intro, cover_path, status) VALUES (?,?,?,?,?,?,?,?,'active')"));
+        q.addBindValue(isbn);
+        q.addBindValue(title);
+        q.addBindValue(author);
+        q.addBindValue(publisher);
+        q.addBindValue(publishDate);
+        q.addBindValue(categoryId);
+        q.addBindValue(intro);
+        q.addBindValue(coverPath);
+        if (!q.exec())
+            return QStringLiteral("导入图书失败：%1").arg(q.lastError().text());
+        // 新增书目编号：ODBC/MySQL 下 lastInsertId() 常返回 0，改用 SQL 读取；
+        // SQLite（单测内存库）无 LAST_INSERT_ID()，用 QSqlQuery::lastInsertId()。
+        const QString driver = m_db.driverName().toLower();
+        if (driver == QStringLiteral("qodbc") || driver == QStringLiteral("qmysql")) {
+            q.prepare(QStringLiteral("SELECT LAST_INSERT_ID()"));
+            if (!q.exec() || !q.next() || q.value(0).toLongLong() <= 0)
+                return QStringLiteral("无法读取新增书目编号：%1").arg(q.lastError().text());
+            bookId = q.value(0).toLongLong();
+        } else {
+            bookId = q.lastInsertId().toLongLong();
+            if (bookId <= 0)
+                return QStringLiteral("无法读取新增书目编号：%1").arg(q.lastError().text());
+        }
+    }
+
+    if (copyCount <= 0)
+        return QString();
+
+    // 续号：按 {ISBN}-C 前缀解析已有条码的最大序号（解析法避开 LIKE 通配符）
+    int maxSeq = 0;
+    const QString prefix = isbn + QStringLiteral("-C");
+    q.prepare(QStringLiteral("SELECT copy_code FROM book_copies WHERE book_id = ?"));
+    q.addBindValue(bookId);
+    if (!q.exec())
+        return QStringLiteral("查询已有副本失败：%1").arg(q.lastError().text());
+    while (q.next()) {
+        const QString code = q.value(0).toString();
+        if (!code.startsWith(prefix))
+            continue;
+        bool ok = false;
+        const int seq = code.mid(prefix.size()).toInt(&ok);
+        if (ok && seq > maxSeq)
+            maxSeq = seq;
+    }
+
+    for (int i = 1; i <= copyCount; ++i) {
+        int seq = maxSeq + i;
+        QString code;
+        // 双保险：若解析漏掉的非标条码恰好撞号，继续往后找空位
+        for (int guard = 0; guard < 10000; ++guard) {
+            code = QStringLiteral("%1-C%2")
+                       .arg(isbn).arg(seq, 2, 10, QLatin1Char('0'));
+            q.prepare(QStringLiteral("SELECT COUNT(*) FROM book_copies WHERE copy_code = ?"));
+            q.addBindValue(code);
+            if (!q.exec())
+                return QStringLiteral("条码查重失败：%1").arg(q.lastError().text());
+            if (q.value(0).toInt() == 0)
+                break;
+            ++seq;
+        }
+        q.prepare(QStringLiteral(
+            "INSERT INTO book_copies (copy_code, book_id, location, status, acquired_date)"
+            " VALUES (?,?,'','available',CURDATE())"));
+        q.addBindValue(code);
+        q.addBindValue(bookId);
+        if (!q.exec())
+            return QStringLiteral("生成副本失败(%1)：%2").arg(code, q.lastError().text());
+    }
     return QString();
 }
 
@@ -206,6 +321,15 @@ Result ImportExportService::importCsv(const OperatorContext& op, const QString& 
                                         { QStringLiteral("reason"), dateErr } };
                 continue;
             }
+            // 数量：可选列，非负整数 0-1000；非法值只跳过本行，不影响其他行
+            int copyCount = 0;
+            const QString qtyText = cell(QStringLiteral("数量"));
+            if (!parseQuantity(qtyText, &copyCount)) {
+                r.list << QVariantMap { { QStringLiteral("row"), rowNo },
+                                        { QStringLiteral("reason"),
+                                          QStringLiteral("数量必须为 0-1000 的整数（当前值：%1）").arg(qtyText) } };
+                continue;
+            }
             if (seenKeys.contains(isbn)) {
                 r.list << QVariantMap { { QStringLiteral("row"), rowNo },
                                         { QStringLiteral("reason"),
@@ -222,36 +346,18 @@ Result ImportExportService::importCsv(const OperatorContext& op, const QString& 
                 continue;
             }
             const qint64 categoryId = q.value(0).toLongLong();
-            // ISBN 在库重复（ACTIVE 范围）
-            q.prepare(QStringLiteral("SELECT COUNT(*) FROM books WHERE isbn = ?"));
-            q.addBindValue(isbn);
-            if (!q.exec() || !q.next()) {
-                m_db.rollback();
-                return Result::fail(ErrorCode::DbError, QStringLiteral("ISBN 查重失败"));
-            }
-            if (q.value(0).toInt() > 0) {
-                r.list << QVariantMap { { QStringLiteral("row"), rowNo },
-                                        { QStringLiteral("reason"),
-                                          QStringLiteral("ISBN %1 已存在").arg(isbn) } };
-                continue;
-            }
-            // 合法行入库
-            q.prepare(QStringLiteral(
-                "INSERT INTO books (isbn, title, author, publisher, publish_date,"
-                " category_id, intro, cover_path, status)"
-                " VALUES (?,?,?,?,?,?,?,?,'active')"));
-            q.addBindValue(isbn);
-            q.addBindValue(title);
-            q.addBindValue(cell(QStringLiteral("作者")));
-            q.addBindValue(cell(QStringLiteral("出版社")));
-            q.addBindValue(dateVal);
-            q.addBindValue(categoryId);
-            q.addBindValue(cell(QStringLiteral("简介")));
-            q.addBindValue(cell(QStringLiteral("封面路径")));
-            if (!q.exec()) {
+            // 合法行入库（ISBN 已存在则只追加副本，不重建书目）
+            const QString dbErr = upsertBookAndCopies(q, isbn, title,
+                                                      cell(QStringLiteral("作者")),
+                                                      cell(QStringLiteral("出版社")),
+                                                      dateVal, categoryId,
+                                                      cell(QStringLiteral("简介")),
+                                                      cell(QStringLiteral("封面路径")),
+                                                      copyCount);
+            if (!dbErr.isEmpty()) {
                 m_db.rollback();
                 return Result::fail(ErrorCode::DbError,
-                                    QStringLiteral("导入图书失败(行 %1): %2").arg(rowNo).arg(q.lastError().text()));
+                                    QStringLiteral("导入图书失败(行 %1): %2").arg(rowNo).arg(dbErr));
             }
             seenKeys.insert(isbn);
             ++importedRows;
@@ -398,6 +504,14 @@ Result ImportExportService::importXlsx(const OperatorContext& op, const QString&
             const QString dateErr = validateDateCell(cell(QStringLiteral("出版日期")),
                                                      QStringLiteral("出版日期"), &dateVal);
             if (!dateErr.isEmpty()) { r.list << QVariantMap { { "row", rowNo }, { "reason", dateErr } }; continue; }
+            int copyCount = 0;
+            const QString qtyText = cell(QStringLiteral("数量"));
+            if (!parseQuantity(qtyText, &copyCount)) {
+                r.list << QVariantMap { { "row", rowNo },
+                                        { "reason",
+                                          QStringLiteral("数量必须为 0-1000 的整数（当前值：%1）").arg(qtyText) } };
+                continue;
+            }
             if (seenKeys.contains(isbn)) {
                 r.list << QVariantMap { { "row", rowNo },
                                         { "reason", QStringLiteral("ISBN %1 在文件中重复").arg(isbn) } };
@@ -411,26 +525,19 @@ Result ImportExportService::importXlsx(const OperatorContext& op, const QString&
                 continue;
             }
             const qint64 categoryId = q.value(0).toLongLong();
-            q.prepare(QStringLiteral("SELECT COUNT(*) FROM books WHERE isbn = ?"));
-            q.addBindValue(isbn);
-            if (!q.exec() || !q.next()) { m_db.rollback(); return Result::fail(ErrorCode::DbError, QStringLiteral("ISBN 查重失败")); }
-            if (q.value(0).toInt() > 0) {
-                r.list << QVariantMap { { "row", rowNo },
-                                        { "reason", QStringLiteral("ISBN %1 已存在").arg(isbn) } };
-                continue;
+            // 合法行入库（ISBN 已存在则只追加副本，不重建书目）
+            const QString dbErr = upsertBookAndCopies(q, isbn, title,
+                                                      cell(QStringLiteral("作者")),
+                                                      cell(QStringLiteral("出版社")),
+                                                      dateVal, categoryId,
+                                                      cell(QStringLiteral("简介")),
+                                                      cell(QStringLiteral("封面路径")),
+                                                      copyCount);
+            if (!dbErr.isEmpty()) {
+                m_db.rollback();
+                return Result::fail(ErrorCode::DbError,
+                                    QStringLiteral("导入图书失败(行 %1): %2").arg(rowNo).arg(dbErr));
             }
-            q.prepare(QStringLiteral(
-                "INSERT INTO books (isbn, title, author, publisher, publish_date,"
-                " category_id, intro, cover_path, status) VALUES (?,?,?,?,?,?,?,?,'active')"));
-            q.addBindValue(isbn);
-            q.addBindValue(title);
-            q.addBindValue(cell(QStringLiteral("作者")));
-            q.addBindValue(cell(QStringLiteral("出版社")));
-            q.addBindValue(dateVal);
-            q.addBindValue(categoryId);
-            q.addBindValue(cell(QStringLiteral("简介")));
-            q.addBindValue(cell(QStringLiteral("封面路径")));
-            if (!q.exec()) { m_db.rollback(); return Result::fail(ErrorCode::DbError, QStringLiteral("导入图书失败(行 %1)").arg(rowNo)); }
             seenKeys.insert(isbn);
             ++importedRows;
         } else {

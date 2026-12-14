@@ -36,27 +36,14 @@ QWidget *MainWindow::buildReservationsPage()
         }
         return service.listReservations(operatorContext(), filter, current, ListPage::pageSize);
     });
-    auto *promote = page->button(page->actions, QStringLiteral("处理队首"));
     auto *finish = page->button(page->actions, QStringLiteral("办理取书"), true);
     auto *cancel = page->button(page->actions, QStringLiteral("取消所选预约"));
-    for (auto *button : {promote, finish, cancel}) button->setEnabled(false);
+    for (auto *button : {finish, cancel}) button->setEnabled(false);
     connect(page->table, &QTableWidget::itemSelectionChanged, this, [=] {
         const auto row = page->selected();
         const auto value = row.value("status").toString();
-        promote->setEnabled(value == QStringLiteral("waiting") || value == QStringLiteral("ready_to_pick"));
         finish->setEnabled(value == QStringLiteral("ready_to_pick"));
         cancel->setEnabled(value == QStringLiteral("waiting") || value == QStringLiteral("ready_to_pick"));
-    });
-    connect(promote, &QPushButton::clicked, this, [=] {
-        if (!checkPermission(Permission::ManageCirculation)) return;
-        const auto row = page->selected();
-        if (!confirm(this, QStringLiteral("处理「%1」的队首预约？").arg(row.value("title").toString()))) return;
-        const auto db = Database::connection();
-        lib::CopyService copies(db);
-        lib::ReservationService service(db, &copies);
-        const auto result = service.promoteNext(operatorContext(), row.value("book_id").toLongLong());
-        finishCirculationAction(result);
-        if (!result.ok()) page->load();
     });
     connect(finish, &QPushButton::clicked, this, [=] {
         if (!checkPermission(Permission::ManageCirculation)) return;
