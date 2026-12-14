@@ -30,8 +30,12 @@ inline void fill(QTableWidget *table, const QVariantList &records, const Columns
         for (int j = 0; j < columns.size(); ++j) {
             auto text = row.value(columns.at(j).second).toString();
             if (columns.at(j).second.endsWith(QStringLiteral("_at")) || columns.at(j).second == QStringLiteral("pickup_deadline")) {
-                const auto dateTime = QDateTime::fromString(text, Qt::ISODate);
-                if (dateTime.isValid()) text = dateTime.toString(QStringLiteral("yyyy-MM-dd HH:mm"));
+                // DATE 列后端给的是纯 "yyyy-MM-dd"（无时间）；DATETIME 列带 T/空格。
+                // 只对后者补 HH:mm，避免 DATE 显示成误导性的 00:00。
+                if (text.contains(QLatin1Char('T')) || text.contains(QLatin1Char(' '))) {
+                    const auto dateTime = QDateTime::fromString(text, Qt::ISODate);
+                    if (dateTime.isValid()) text = dateTime.toString(QStringLiteral("yyyy-MM-dd HH:mm"));
+                }
             }
             auto *item = new QTableWidgetItem(text);
             if (j == 0)

@@ -798,24 +798,26 @@ void TestBackendA::importCsvBooksErrorRows()
     ts << "N5,幽灵分类书,作者E,社E,2020-01-01,不存在分类,\n";  // 行6：分类不存在
     ts << "N6,文件内重复1,作者F,社F,2020-01-01,数学,\n";
     ts << "N6,文件内重复2,作者G,社G,2020-01-01,数学,\n";      // 行8：ISBN 文件内重复
-    ts << "EXIST1,库里重复,作者H,社H,2020-01-01,计算机,\n";    // 行9：ISBN 与库重复
+    ts << "EXIST1,库里重复,作者H,社H,2020-01-01,计算机,\n";    // 行9：ISBN 与库重复（新口径：复用书目，计入成功）
     ts << "N9,合法书2,作者I,社I,,数学,\n";                    // 行10：日期为空（可选）合法
     f.close();
 
     Result r = s.importBooks(admin(), path);
     QVERIFY(r.ok());
     QCOMPARE(r.data.value(QStringLiteral("total_rows")).toInt(), 9);
-    QCOMPARE(r.data.value(QStringLiteral("imported_rows")).toInt(), 3);
-    QCOMPARE(r.data.value(QStringLiteral("error_rows")).toInt(), 6);
+    QCOMPARE(r.data.value(QStringLiteral("imported_rows")).toInt(), 4);
+    QCOMPARE(r.data.value(QStringLiteral("error_rows")).toInt(), 5);
 
-    // 错误行号与原因
-    QCOMPARE(r.list.size(), 6);
+    // 错误行号与原因：库中已存在 ISBN 不再是错误行，文件内重复仍是错误行
+    QCOMPARE(r.list.size(), 5);
     const int row3 = r.list.at(0).toMap().value(QStringLiteral("row")).toInt();
     QCOMPARE(row3, 3);
     QVERIFY(r.list.at(0).toMap().value(QStringLiteral("reason")).toString().contains(QStringLiteral("ISBN")));
     QVERIFY(r.list.at(3).toMap().value(QStringLiteral("reason")).toString().contains(QStringLiteral("分类")));
-    QVERIFY(r.list.at(5).toMap().value(QStringLiteral("reason")).toString().contains(QStringLiteral("已存在")));
     QVERIFY(r.list.at(4).toMap().value(QStringLiteral("reason")).toString().contains(QStringLiteral("重复")));
+    for (const QVariant &item : r.list) {
+        QVERIFY(!item.toMap().value(QStringLiteral("reason")).toString().contains(QStringLiteral("EXIST1")));
+    }
 
     // 合法行确实入库（导入顺序：N1→id2, N6→id3, N9→id4）
     BookService bs(DatabaseManager::instance().db());

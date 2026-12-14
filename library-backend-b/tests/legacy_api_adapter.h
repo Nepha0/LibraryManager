@@ -347,7 +347,7 @@ public:
         detail.info = readerFromMap(result.data);
         detail.totalLoans = result.data.value(QStringLiteral("total_loans")).toInt();
         detail.returnedLoans = result.data.value(QStringLiteral("returned_loans")).toInt();
-        detail.overdueLoans = result.data.value(QStringLiteral("overdue_loans")).toInt();
+        detail.info.overdueLoans = result.data.value(QStringLiteral("overdue_loans")).toInt();
         return detail;
     }
 
