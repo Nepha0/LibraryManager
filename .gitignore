@@ -37,6 +37,8 @@ qrc_*.cpp
 .env.*
 !.env.example
 config/local.*
+# Local agent/project notes — not part of the deliverable
+AGENTS.md
 # Editors / operating system
 .vscode/
 .qtcreator/
